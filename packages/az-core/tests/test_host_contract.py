@@ -65,20 +65,47 @@ def test_the_package_holds_the_nine_modules():
         "model_catalog", "pii", "restore_flag", "self_check", "turn_guard"])
 
 
+def _listed(module):
+    return (set(host_contract.HOST.get(module, ()))
+            | set(host_contract.OPTIONAL.get(module, ())))
+
+
 def test_every_host_name_a_module_uses_is_in_the_contract():
     uses = _all_uses()
     unlisted = sorted(f"{m}.{n}" for m, names in uses.items() for n in names
-                      if n not in host_contract.HOST.get(m, ()))
+                      if n not in _listed(m))
     unlisted += sorted(m for m in uses if m not in host_contract.HOST)
-    assert not unlisted, f"used by az_core but not in HOST: {unlisted}"
+    assert not unlisted, f"used by az_core but not in HOST or OPTIONAL: {unlisted}"
 
 
 def test_the_contract_lists_nothing_no_module_uses():
     uses = _all_uses()
     stale = sorted(m for m in host_contract.HOST if m not in uses)
-    stale += sorted(f"{m}.{n}" for m, names in host_contract.HOST.items()
+    stale += sorted(f"{m}.{n}" for table in (host_contract.HOST, host_contract.OPTIONAL)
+                    for m, names in table.items()
                     for n in names if n not in uses.get(m, set()))
-    assert not stale, f"in HOST but used by no module: {stale}"
+    assert not stale, f"in the contract but used by no module: {stale}"
+
+
+def test_an_optional_name_is_never_also_required():
+    both = sorted(f"{m}.{n}" for m, names in host_contract.OPTIONAL.items()
+                  for n in names if n in host_contract.HOST.get(m, ()))
+    assert not both, both
+
+
+def test_every_optional_name_is_read_behind_hasattr():
+    """An optional name read without its guard would raise on a backend that
+    does not offer it, which is exactly what OPTIONAL promises cannot happen."""
+    guarded = set()
+    for p in _modules():
+        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == "hasattr" and len(node.args) == 2
+                    and isinstance(node.args[1], ast.Constant)):
+                guarded.add(node.args[1].value)
+    unguarded = sorted(f"{m}.{n}" for m, names in host_contract.OPTIONAL.items()
+                       for n in names if n not in guarded)
+    assert not unguarded, f"optional but read without a hasattr guard: {unguarded}"
 
 
 def test_no_module_imports_another_through_the_host():

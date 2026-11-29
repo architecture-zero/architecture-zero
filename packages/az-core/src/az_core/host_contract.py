@@ -19,7 +19,7 @@ import importlib
 # imported for what importing it does, e.g. registering every table).
 HOST = {
     "app.alerting": ("DISK_ALERT_THRESHOLD_PCT", "fire", "get_config"),
-    "app.audit": ("record_security_event",),
+    "app.audit": (),
     "app.config": ("instance_name",),
     "app.database": ("_CHROMA_PATH",),
     "app.db": ("Base", "engine"),
@@ -28,6 +28,16 @@ HOST = {
     "app.metrics": ("increment",),
     "app.models": (),
     "app.providers": ("_anthropic_headers", "get_provider_config"),
+}
+
+# Names a module reads only behind hasattr(): some backends offer them, some
+# do not, and the module works either way. Listed so the contract is whole;
+# check() does not require them. The package's tests hold that each one is
+# read behind its guard.
+OPTIONAL = {
+    # restore_flag writes a security_events row where the backend's audit
+    # module has the writer; elsewhere its log line is the record.
+    "app.audit": ("record_security_event",),
 }
 
 
