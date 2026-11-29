@@ -12,8 +12,8 @@ from unittest.mock import patch
 
 import pytest
 
-from app import model_catalog
-from app.model_catalog import (family_of, resolve, anthropic_picker_models,
+from az_core import model_catalog
+from az_core.model_catalog import (family_of, resolve, anthropic_picker_models,
                                trim_to_newest, FAMILY_FALLBACK)
 from app.providers import _resolve_model
 

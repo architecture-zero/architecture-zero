@@ -377,7 +377,7 @@ def probe_retrieval_lane(rag_only: bool, corpus_expected: bool = False) -> dict:
     READ-ONLY on the vector store, by rule: a write-sick HNSW index crashes
     the process on a write while every read stays green, so a write probe
     would be the outage it was meant to report. Called from the self-check
-    timer, never from a request (app/self_check.py)."""
+    timer, never from a request (az_core/self_check.py)."""
     global _lane_failed_last
     try:
         searched = []

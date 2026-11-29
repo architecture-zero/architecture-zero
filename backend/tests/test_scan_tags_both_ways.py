@@ -94,7 +94,7 @@ def test_the_fixture_text_is_what_the_cases_need():
         assert line not in v1[0] and line.strip() in v1[-1]
     assert corpus_scan.scan(ATTACK) and not corpus_scan.scan(BODY)
     assert not corpus_scan.scan(PII_LINE)
-    from app.pii import scan_pii
+    from az_core.pii import scan_pii
     assert scan_pii(PII_LINE) and not scan_pii(BODY)
 
 

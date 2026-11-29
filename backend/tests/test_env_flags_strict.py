@@ -78,7 +78,7 @@ ROWS = {
     "ENABLE_ASYNC_JOBS":           (False, "app.jobs",            "ENABLE_ASYNC_JOBS",       "false"),
     "BOOT_BACKGROUND_SYNC":        (True,  "app.main",            "_boot_sync_enabled()",    "true"),
     "HELP_DOCS":                   (True,  "app.runtime_config",  "HELP_DOCS_SYNC",          "true"),
-    "SELF_CHECK_BACKUP":           (True,  "app.self_check",      "SELF_CHECK_BACKUP",       "true"),
+    "SELF_CHECK_BACKUP":           (True,  "az_core.self_check",      "SELF_CHECK_BACKUP",       "true"),
 }
 NAMES = sorted(ROWS)
 # The three provider switches: unset or empty, each is on when the older
@@ -486,7 +486,10 @@ VIA_A_READER = {
 
 
 def _module_tree(module: str):
-    path = BACKEND.joinpath(*module.split(".")).with_suffix(".py")
+    # Where Python finds it (2026-11-29): app.* under backend/, az_core.* in
+    # the installed package.
+    import importlib.util
+    path = Path(importlib.util.find_spec(module).origin)
     return ast.parse(path.read_text(encoding="utf-8"))
 
 

@@ -19,7 +19,7 @@ os.environ["REQUIRE_UPPERCASE"] = "false"
 os.environ["ALLOW_GUEST_MODE"] = "true"
 os.environ["ENABLE_AUDIT_LOG"] = "false"
 os.environ["CORS_ORIGIN"] = "*"
-# The instance's self-check timer (app/self_check.py) starts at boot, and the
+# The instance's self-check timer (az_core/self_check.py) starts at boot, and the
 # session-scoped client boots the app: off here, so a long suite never runs a
 # probe pass mid-test. test_self_check.py drives the loop itself.
 os.environ["SELF_CHECK_INTERVAL_SECONDS"] = "0"
@@ -152,7 +152,7 @@ _sys.modules["fastembed.rerank.cross_encoder"] = _no_cross_encoder
 # for requests.get (the picker tests serve one); otherwise the catalog sees
 # none and its fallbacks answer.
 import requests as _requests  # noqa: E402
-from app import model_catalog as _model_catalog  # noqa: E402
+from az_core import model_catalog as _model_catalog  # noqa: E402
 
 _real_fetch_list, _real_get = _model_catalog._fetch_list, _requests.get
 
@@ -161,7 +161,7 @@ def _model_list_offline():
     return _real_fetch_list() if _requests.get is not _real_get else []
 
 
-patch("app.model_catalog._fetch_list", side_effect=_model_list_offline).start()
+patch("az_core.model_catalog._fetch_list", side_effect=_model_list_offline).start()
 
 _ADMIN = {"username": "testadmin", "password": "AdminPass1"}
 

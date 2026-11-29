@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app import model_catalog
+from az_core import model_catalog
 from app.audit import get_audit_log, export_audit_csv
 from app.config import get_config, set_config, get_all_config_masked
 from app.jwt_auth import require_owner, require_permission

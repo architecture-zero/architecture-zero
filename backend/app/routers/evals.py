@@ -259,7 +259,7 @@ def run_evals(body: EvalRunRequest, current_user: dict = Depends(require_owner))
     # A family alias (a blank writer follows default_model, which may be
     # "newest Opus") is resolved ONCE, here: the run answers with one version
     # and records that version, never the alias.
-    from app import model_catalog
+    from az_core import model_catalog
     model = model_catalog.resolve(model)
     if not body.retrieval_only:
         # Same-family guard: the judge must not grade its own lab's writer -

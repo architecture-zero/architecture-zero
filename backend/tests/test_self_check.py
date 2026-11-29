@@ -11,7 +11,7 @@ import inspect
 
 import pytest
 
-from app import self_check
+from az_core import self_check
 
 
 @pytest.fixture(autouse=True)

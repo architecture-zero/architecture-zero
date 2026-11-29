@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-from app import boot_history as bh
+from az_core import boot_history as bh
 
 
 @pytest.fixture(autouse=True)
@@ -119,7 +119,7 @@ def lane_proven(monkeypatch):
     # The retrieval lane proven a moment ago, so readiness's status is about the
     # crash-loop check alone (an unproven lane fails readiness since R-AZ-01, and
     # the suite's timer is off - without this the 503 below proves nothing).
-    from app import self_check as sc
+    from az_core import self_check as sc
     monkeypatch.setattr(sc, "SELF_CHECK_INTERVAL_SECONDS", 300)
     monkeypatch.setattr(sc, "_rag_wired", True)
     monkeypatch.setattr(sc, "_rag_last", {"state": "ok", "reason": None, "at": bh.time.time()})
@@ -270,7 +270,7 @@ def test_the_detailed_view_survives_a_module_that_cannot_load(client, admin_head
     """The detailed route imported the module unguarded, so a failure there took
     its disk, retrieval and provider sections down too (the read's L1)."""
     import sys
-    monkeypatch.setitem(sys.modules, "app.boot_history", None)
+    monkeypatch.setitem(sys.modules, "az_core.boot_history", None)
     r = client.get("/api/health/detailed", headers=admin_headers)
     assert r.status_code == 200
     assert r.json()["crash_loop"] == {"state": "unavailable", "failing": False}
@@ -322,7 +322,7 @@ def test_the_module_loads_with_a_malformed_setting_and_an_empty_directory(tmp_pa
     import sys
     env = {**os.environ, "BOOT_LOOP_THRESHOLD": "4.0", "BOOT_LOOP_WINDOW_SECONDS": "",
            "BOOT_HISTORY_DIR": "", "BACKUP_STATUS_DIR": str(tmp_path)}
-    code = ("import json, app.boot_history as b; print(json.dumps("
+    code = ("import json, az_core.boot_history as b; print(json.dumps("
             "[b.LOOP_THRESHOLD, b.WINDOW_SECONDS, b.DATA_DIR, b.SETTING_ERRORS]))")
     backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,

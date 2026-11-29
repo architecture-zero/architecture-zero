@@ -25,7 +25,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
-from app import model_catalog
+from az_core import model_catalog
 from app.main import app
 from app.routers import chat as chat_mod
 
@@ -104,7 +104,7 @@ def answer_stub(monkeypatch):
     seen = {}
 
     async def fake_answer(request, req, current_user, _t0, caller, token):
-        from app import turn_guard
+        from az_core import turn_guard
         turn_guard.release(caller, request.session_id, token)
         seen["model"] = request.model
         return JSONResponse({"answered": True})

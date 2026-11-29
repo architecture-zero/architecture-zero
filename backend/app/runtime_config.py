@@ -15,7 +15,7 @@ import requests
 
 from app.config import get_config
 from app.logger import get_logger
-from app.pii import (build_blocklist, OutputFilter, normalize_comp_mode,
+from az_core.pii import (build_blocklist, OutputFilter, normalize_comp_mode,
                      normalize_output_mode, parse_redact_types)
 # _get_runtime and _ollama_headers are PRIVATE names in app.providers. This
 # module is a second consumer of both, so a rename over there orphans this file
@@ -120,7 +120,7 @@ CHAT_MAX_HISTORY_MESSAGES   = _env_num("CHAT_MAX_HISTORY_MESSAGES", "200", int)
 # narrower - a fact about the schema and not a preference.
 CHAT_MAX_FIELD_CHARS        = 255
 CHAT_MAX_MODEL_CHARS        = 100
-# The request-body ceiling BEFORE the JSON parser (app/body_limit.py): the
+# The request-body ceiling BEFORE the JSON parser (az_core/body_limit.py): the
 # character bounds above are checked after parsing, so this is what keeps a
 # 60 MB body out of json.loads on the routes a caller reaches before
 # authentication. CHAT_MAX_INPUT_CHARS' 200,000 characters is under 800 KB
@@ -228,7 +228,7 @@ _BLOCKLIST             = build_blocklist(os.getenv("CONTENT_SAFETY_BLOCKLIST", "
 # Output-side PII (2026-09-16). Ruled separately from PII_SCAN_MODE: that one
 # screens text ENTERING the corpus, this one the answer LEAVING. An
 # unrecognised mode falls back to off and says so at startup - /api/status
-# then shows OFF rather than a half-working control. See app/pii.py
+# then shows OFF rather than a half-working control. See az_core/pii.py
 # OutputFilter. Lives here because two modules stream answers (the chat
 # router and the eval engine), the same reason _BLOCKLIST does.
 PII_OUTPUT_MODE        = normalize_output_mode(os.getenv("PII_OUTPUT_MODE"))
@@ -248,7 +248,7 @@ if _unknown_pii_types:
 # The comp guard (2026-11-06): the code control behind the safety rules' "never
 # state, estimate, or infer a pay figure" - a money amount beside a pay word is
 # masked in every answer, whatever the PII mode. ON unless set to exactly
-# "off"; a typo leaves it on (normalize_comp_mode). See app/pii.py _COMP_FIGURE.
+# "off"; a typo leaves it on (normalize_comp_mode). See az_core/pii.py _COMP_FIGURE.
 COMP_FIGURE_GUARD = normalize_comp_mode(os.getenv("COMP_FIGURE_GUARD"))
 if (os.getenv("COMP_FIGURE_GUARD") or "redact").strip().lower() != COMP_FIGURE_GUARD:
     from app.logger import log_error as _log_error

@@ -26,8 +26,8 @@ from unittest.mock import patch
 
 import pytest
 
-from app import pii
-from app.pii import (OutputFilter, redact_output, redact_pii,
+from az_core import pii
+from az_core.pii import (OutputFilter, redact_output, redact_pii,
                      normalize_output_mode, parse_redact_types)
 
 ALL = ["SSN", "credit_card", "email", "phone", "IP_address"]

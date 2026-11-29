@@ -689,7 +689,7 @@ and the next boot tries again, with an ERROR line saying so; and an ERROR
 `restore_flag_not_removed` means the file could not be deleted - remove it by
 hand, or every boot signs everyone out again. Any way of putting a database
 back - one file from an archive, a Postgres dump loaded with `psql` - takes
-the same file before the restart. (`backend/app/restore_flag.py`.)
+the same file before the restart. (`packages/az-core/src/az_core/restore_flag.py`.)
 
 An archive unpacks straight into an empty `backend/data/`. The old directory
 is set aside rather than deleted: it holds the other archives, and it is the
@@ -959,6 +959,7 @@ once the boots age out of the window.
 ```
 python -m venv .venv
 .venv/bin/pip install -r backend/requirements-dev.txt          # Windows: .venv\Scripts\pip
+.venv/bin/pip install --no-deps -e packages/az-core            # the shared modules, from source
 cd backend && ../.venv/bin/python -m pytest tests -q           # Windows: ..\.venv\Scripts\python
 ```
 The suite mocks the vector store and embedder - it needs no Ollama, no

@@ -39,7 +39,7 @@ import time
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from app import model_catalog                                  # noqa: E402
+from az_core import model_catalog                                  # noqa: E402
 from app.eval_judge import (judge_answer, judge_faithfulness,  # noqa: E402
                             judge_freshness, judge_honesty, judge_retired)
 from app.runtime_config import (EVAL_JUDGE_MODEL_DEFAULT,      # noqa: E402

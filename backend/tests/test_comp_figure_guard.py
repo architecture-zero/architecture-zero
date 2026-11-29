@@ -3,7 +3,7 @@
 1. THE COMP GUARD. The safety rules tell the model never to state, estimate or
    infer a pay figure; a model with the rule loaded on the turn can still
    work one out from numbers in front of it and state it, and one did. An
-   instruction is a request, not a control. app/pii.py's _COMP_FIGURE is the control: a money amount next to
+   instruction is a request, not a control. az_core/pii.py's _COMP_FIGURE is the control: a money amount next to
    a pay word is masked as [REDACTED:comp] in every answer, whatever the PII
    mode, and the audit row counts it (comp_out_masked).
 2. PEER SOURCES. `sources` on the audit row is local retrieval only, so an
@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.pii import OutputFilter
+from az_core.pii import OutputFilter
 
 FIX = [
     "Contractor labor (net): ~$64K for the quarter.",
@@ -109,7 +109,7 @@ def test_control_without_the_guard_the_filter_is_the_identity():
 
 
 def test_fix_the_mode_is_on_unless_exactly_off():
-    from app.pii import normalize_comp_mode
+    from az_core.pii import normalize_comp_mode
     assert normalize_comp_mode(None) == "redact"
     assert normalize_comp_mode("off") == "off"
     assert normalize_comp_mode(" OFF ") == "off"

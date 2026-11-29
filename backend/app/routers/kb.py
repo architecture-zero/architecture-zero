@@ -45,7 +45,7 @@ from app.jwt_auth import (require_any_permission, require_owner, require_permiss
                           QuarantineItemId)
 from app.logger import log, log_error
 from app.metrics import increment
-from app.pii import scan_pii, redact_pii
+from az_core.pii import scan_pii, redact_pii
 from app.runtime_config import PII_SCAN_MODE
 
 logger = logging.getLogger(__name__)

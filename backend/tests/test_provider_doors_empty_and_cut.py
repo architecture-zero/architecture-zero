@@ -10,7 +10,7 @@
 import json
 from unittest.mock import MagicMock, patch
 
-from app import model_catalog
+from az_core import model_catalog
 from app.providers import (EMPTY_TURN_TEXT, _ollama_stream_events,
                            _openai_stream_events, non_stream_tool_call)
 

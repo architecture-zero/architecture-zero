@@ -236,6 +236,7 @@ beyond the core and how modules graduate into it.
 ```
 python -m venv .venv
 .venv/bin/pip install -r backend/requirements-dev.txt          # Windows: .venv\Scripts\pip
+.venv/bin/pip install --no-deps -e packages/az-core            # the shared modules, from source
 cd backend && ../.venv/bin/python -m pytest tests -q           # Windows: ..\.venv\Scripts\python
 ```
 
@@ -309,7 +310,7 @@ Stated here rather than discovered later. Each is tracked in
   its synchronous generator, which had left the model generating - on a hosted
   model, paid tokens - until the abandoned generator was collected. The chat
   route now answers with `ClosingStreamingResponse`
-  (`backend/app/closing_stream.py`), which closes the generator as soon as the
+  (`packages/az-core/src/az_core/closing_stream.py`), which closes the generator as soon as the
   response is over, and holds the provider stream in `closing()`, so the close
   reaches the provider's connection. Its tests drop a real connection
   mid-answer (`backend/tests/test_stream_close.py`).

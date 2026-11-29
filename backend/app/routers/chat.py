@@ -31,11 +31,11 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 import anyio.to_thread  # binds anyio too: chat() runs its gates on a worker
 
-from app import model_catalog
+from az_core import model_catalog
 from app.agent import (get_active_tools, execute_tool, TurnToolBudget,
                        TOOL_RESULTS_TURN_MAX_CHARS)
 from app.audit import log_audit_entry
-from app.closing_stream import ClosingStreamingResponse
+from az_core.closing_stream import ClosingStreamingResponse
 from app.config import get_config, get_system_prompt
 from app.database import (query_similar, list_departments, HELP_DEPARTMENT,
                           RetrievalUnavailable)
@@ -52,7 +52,7 @@ from app.providers import (stream_chat_events, non_stream_tool_call, supports_to
                            bounded_window_tokens)
 from app.security import (check_rate_limit, check_injection, client_ip_from_request,
                           check_daily_guest_budget, guest_peer_lookup_refusal)
-from app import turn_guard
+from az_core import turn_guard
 from app.runtime_config import (_config_or_default, DEFAULT_MODEL, RAG_ONLY_MODE,
                                 RAG_SIMILARITY_THRESHOLD,
                                 guest_chat_available,
@@ -708,7 +708,7 @@ async def chat(request: ChatRequest, req: Request, current_user: dict | None = D
     # other request waited. A refusal raised there is raised here, unchanged;
     # request.model is resolved in place.
     await anyio.to_thread.run_sync(_chat_gates, request, req, current_user)
-    # ONE TURN AT A TIME per caller and session (app/turn_guard.py carries the
+    # ONE TURN AT A TIME per caller and session (az_core/turn_guard.py carries the
     # rule and the reasons - refuse, not queue). Taken here so a double-tap, a
     # resend or a second tab is refused before retrieval; freed by
     # guarded_stream and the response's background task on every stream exit,
@@ -736,7 +736,7 @@ def _chat_gates(request: ChatRequest, req: Request, current_user: dict | None) -
     # except one presenting an expired token, who is a signed-in user about to
     # be told 401 (the client refreshes on that and replays): the wider bound
     # applies so a 413 cannot pre-empt the 401 they need. Parse cost is bounded
-    # before this line by the body ceiling (app/body_limit.py).
+    # before this line by the body ceiling (az_core/body_limit.py).
     _check_request_size(request, guest=current_user is None
                         and not getattr(req.state, "auth_token_invalid", False))
     check_injection(request.prompt)
@@ -1337,7 +1337,7 @@ async def _chat_answer(request: ChatRequest, req: Request, current_user: dict | 
         # are active (no buffered fallback).
         full_response = []
         # One output filter per provider ROUND (blocklist + output-side PII,
-        # app/pii.py OutputFilter): it buffers across token boundaries, so
+        # az_core/pii.py OutputFilter): it buffers across token boundaries, so
         # what it hands back per event is what the user sees, and each
         # round's flush() tail is streamed like any other text - dropping it
         # truncates the answer. The receipt sums every round's filter.
@@ -1362,7 +1362,7 @@ async def _chat_answer(request: ChatRequest, req: Request, current_user: dict | 
                 _oflt = _output_filter()
                 _pii_rounds.append(_oflt)
                 # closing(): when the client leaves mid-answer the response
-                # closes this generator (app/closing_stream.py), and the
+                # closes this generator (az_core/closing_stream.py), and the
                 # provider's stream is closed with it here - explicitly, not
                 # whenever the interpreter gets round to it.
                 with closing(stream_chat_events(msgs, request.model, tools=tools or None,

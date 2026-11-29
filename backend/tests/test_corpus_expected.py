@@ -116,7 +116,8 @@ def wired_lane_probe(monkeypatch):
     """The lane probe startup_tasks passes the self-check timer - captured, not
     re-typed, so these tests read the wiring itself. Nothing starts: the timer
     is a recorder, and the startup ingest's task is closed unrun."""
-    from app import main, runtime_config, self_check
+    from app import main, runtime_config
+    from az_core import self_check
     wired = {}
     monkeypatch.setattr(self_check, "self_check_loop", lambda *a, **kw: wired.update(kw))
 

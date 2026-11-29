@@ -196,7 +196,7 @@ def _redact(text: str) -> str:
     diagnosis survives the redaction.
     """
     import re
-    from app.pii import redact_pii
+    from az_core.pii import redact_pii
     out = redact_pii(text)
     for spec in PROBES:
         for pat, _why in spec.get("must_not", []):

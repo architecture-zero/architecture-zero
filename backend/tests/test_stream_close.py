@@ -29,8 +29,8 @@ import pytest
 from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
 
-from app import turn_guard
-from app.closing_stream import ClosingStreamingResponse
+from az_core import turn_guard
+from az_core.closing_stream import ClosingStreamingResponse
 
 _SCOPE = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}}
 _LONG = 200

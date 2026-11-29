@@ -27,7 +27,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app import model_catalog, providers
+from app import providers
+from az_core import model_catalog
 from app.routers import settings as settings_mod
 
 REPLY_TOKENS = 4096

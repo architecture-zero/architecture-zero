@@ -33,9 +33,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
-from app import access_log
+from az_core import access_log
 from app.auth import AuthMiddleware
-from app.body_limit import BodySizeLimit
+from az_core.body_limit import BodySizeLimit
 from app.jwt_auth import door_guard, permission_guard
 from app.audit import purge_old_entries
 from app.config import init_config_db
@@ -67,7 +67,7 @@ logging.basicConfig(
 # uvicorn's access log keeps each request's path and drops its query string
 # (2026-11-16): a URL can carry what no log should keep. Installed here, at
 # import, because uvicorn has configured its loggers before it imports the
-# app - app/access_log.py says where that was read.
+# app - az_core/access_log.py says where that was read.
 access_log.install()
 
 # -- Startup and shutdown (2026-11-22) -----------------------------------------
@@ -163,7 +163,7 @@ PEER_DOOR_BODY_BYTES = (min(64 * 1024, MAX_JSON_BODY_BYTES) if MAX_JSON_BODY_BYT
 # INNERMOST (added first): the request-body ceiling, so the JSON parser is
 # never handed more than MAX_JSON_BODY_BYTES on any route a caller can reach
 # before authentication. The two ingest doors carry their own figure - see
-# app/body_limit.py, and its note on why the upload door is no longer exempt.
+# az_core/body_limit.py, and its note on why the upload door is no longer exempt.
 # AuthMiddleware sits outside it and already answers 401 to a bearer-less
 # request on a non-excluded route before any body is read.
 app.add_middleware(
@@ -236,11 +236,17 @@ app.include_router(evals_router.router)
 app.include_router(chat_router.router)
 
 _create_schema()   # create all tables via SQLAlchemy (idempotent)
+# az_core's host contract (2026-11-29): the shared modules come from the
+# az_core package (requirements-core.txt) and use some of this backend's own
+# modules by name. check() raises naming any it does not offer, here, before
+# anything is served, instead of in the code path that needs it later.
+from az_core import host_contract as _az_core_host
+_az_core_host.check()
 # A database a restore put back keeps no session (2026-11-17): the restore
 # writes restored.json into the data directory, and this reads it once - on
 # the schema just settled, before anything is served - revoking every
-# session the archive carried. app/restore_flag.py says why and how it fails.
-from app.restore_flag import consume_restore_flag as _consume_restore_flag
+# session the archive carried. az_core/restore_flag.py says why and how it fails.
+from az_core.restore_flag import consume_restore_flag as _consume_restore_flag
 _consume_restore_flag()
 init_config_db()   # seed config defaults
 from app.config import encrypt_plaintext_secrets as _sweep_secrets
@@ -262,10 +268,10 @@ async def _record_boot_on_startup():
     task runs chroma maintenance and the ingest syncs: the steps a sick vector
     index dies in (upstream lost 10.5 hours to that on 2026-08-20), and a crash
     loop is only visible if the boot that is about to fail still got counted.
-    Feeds the crash_loop check in /api/health/ready (app/boot_history.py).
+    Feeds the crash_loop check in /api/health/ready (az_core/boot_history.py).
     """
     try:
-        from app.boot_history import log_boot, record_boot
+        from az_core.boot_history import log_boot, record_boot
         record_boot()
         # One line per boot saying whether the crash-loop check watches this
         # process - "unwatched" (built without GIT_SHA) or "unrecorded" (the
@@ -648,7 +654,7 @@ async def startup_tasks():
     # one reads error; asked on every pass, so a directory filled or emptied
     # after boot counts. A client deployment that starts empty stays
     # not_required.
-    from app.self_check import self_check_loop
+    from az_core.self_check import self_check_loop
     from app.runtime_config import _DATA_DIR, _ollama_get, RAG_ONLY_MODE
     from app.routers.system import _backup_job_state
     from app.database import probe_retrieval_lane

@@ -46,7 +46,7 @@ import pytest
 import requests
 
 from app import database as db
-from app import self_check as sc
+from az_core import self_check as sc
 from app.rag_config import RERANK_FETCH
 
 _BOUND = 2 * 300 + 60   # two intervals and a minute, at the 300 s interval
@@ -117,7 +117,7 @@ def lane(monkeypatch):
     # asks crash_loop_readiness since 2026-10-08).
     monkeypatch.setenv("ENABLE_OLLAMA", "false")
     try:
-        import app.boot_history as _boot_history
+        import az_core.boot_history as _boot_history
         monkeypatch.setattr(_boot_history, "crash_loop_readiness", lambda now=None: ("ok", False))
     except ImportError:
         pass

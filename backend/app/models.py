@@ -164,7 +164,7 @@ class AuditLog(Base):
     rerank_pool     = Column(Integer, nullable=True)
     rerank_provider = Column(String(20), nullable=True)
     # Output-side PII receipt (2026-09-16): what the answer lane's
-    # OutputFilter (app/pii.py) found in the finished answer - pattern hits
+    # OutputFilter (az_core/pii.py) found in the finished answer - pattern hits
     # over the original text, spans masked before the reader saw them, and
     # the comma list of types seen. NULL when PII_OUTPUT_MODE is off, on rows
     # written before this, and on the RAG refusal lane (canned text, never
@@ -174,7 +174,7 @@ class AuditLog(Base):
     pii_out_redacted = Column(Integer, nullable=True)
     pii_out_types    = Column(String(120), nullable=True)
     # The comp guard's receipt (2026-11-06): pay figures masked in the answer
-    # (app/pii.py _COMP_FIGURE). NULL when COMP_FIGURE_GUARD is off or the
+    # (az_core/pii.py _COMP_FIGURE). NULL when COMP_FIGURE_GUARD is off or the
     # lane never filtered (the refusal lane); 0 is a real "none".
     comp_out_masked  = Column(Integer, nullable=True)
     # Federation pieces that reached the prompt, "peer: source" (JSON list,

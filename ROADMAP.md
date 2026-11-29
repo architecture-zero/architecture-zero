@@ -109,7 +109,7 @@ modules and their graduation policy live in [MODULES.md](MODULES.md).
   treatment - find the rule, find where the rule becomes an observable, test
   that rather than the symptoms.
 - ~~**Alerts that fire on an unwatched box**~~ - SHIPPED 2026-10-02
-  (`backend/app/self_check.py`): the disk and Ollama alerts were raised
+  (`packages/az-core/src/az_core/self_check.py`): the disk and Ollama alerts were raised
   inside `GET /api/health/detailed` alone, so they fired only while an Owner
   had the Monitoring tab open - rehearsed 2026-09-29, five minutes with Ollama
   stopped and nobody signed in, nothing sent. The same probes, and the backup
@@ -144,10 +144,19 @@ modules and their graduation policy live in [MODULES.md](MODULES.md).
   database alone - copying the whole data directory before an update stays
   the operator's step.
 - ~~**Stop that stops the model**~~ - SHIPPED 2026-10-01
-  (`backend/app/closing_stream.py`): a client disconnect cancelled the
+  (`packages/az-core/src/az_core/closing_stream.py`): a client disconnect cancelled the
   streaming response without closing its synchronous generator, so the
   provider stream kept running until garbage collection finalised it. The
   chat route's `ClosingStreamingResponse` now closes the generator once the
   response is over and the provider stream sits in `closing()`, so the close
   reaches the connection; the tests drop a real connection mid-answer and
   fail on the old route.
+- ~~**Shared modules as one package**~~ - SHIPPED 2026-11-29
+  (`packages/az-core`): nine modules every backend built from this core
+  carried as its own copy (the turn guard, the body ceiling, the closing
+  stream, the self check, the boot history, the model catalog, the PII
+  filter, the access log and the restore flag) are one package, `az_core`,
+  released per tag `az-core-v<version>` as a wheel and pinned by its sha256
+  in `backend/requirements-core.txt`, so a fix is one change and a version
+  bump. `az_core.host_contract` names every module of the backend the
+  package uses; the backend checks it at boot and in its suite.

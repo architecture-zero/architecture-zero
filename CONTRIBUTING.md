@@ -46,6 +46,7 @@ first-owner setup is printed to the backend logs at boot.
 ```bash
 cd backend
 pip install -r requirements-dev.txt
+pip install --no-deps -e ../packages/az-core   # the shared modules, from source
 python -m pytest tests -q
 ```
 

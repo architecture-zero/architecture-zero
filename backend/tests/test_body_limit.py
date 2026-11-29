@@ -1,4 +1,4 @@
-"""The request-body ceiling BEFORE the JSON parser (app/body_limit.py).
+"""The request-body ceiling BEFORE the JSON parser (az_core/body_limit.py).
 
 The chat route's character bound runs inside the handler, after FastAPI has
 read and parsed the whole body, so it bounds what reaches the provider and
@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 from fastapi import HTTPException
 
-from app.body_limit import BodySizeLimit
+from az_core.body_limit import BodySizeLimit
 from app.routers.kb import MAX_UPLOAD_MB
 from app.runtime_config import MAX_JSON_BODY_BYTES
 
@@ -317,7 +317,7 @@ def test_a_refused_body_is_counted_and_logged_with_figures_only():
         pass
 
     long_path = "/api/" + "p" * 500
-    with patch("app.body_limit.increment") as count, patch("app.body_limit.log") as record:
+    with patch("az_core.body_limit.increment") as count, patch("az_core.body_limit.log") as record:
         mw = BodySizeLimit(inner, default_limit=100, per_path={})
         record.reset_mock()                         # the startup line is pinned elsewhere
         with pytest.raises(HTTPException):
@@ -399,8 +399,8 @@ def test_a_document_door_answers_a_caller_with_no_credential_on_the_headers(pres
         for headers, pieces in (({"Content-Length": "10"}, [b"x" * 10]),
                                 ({"Content-Length": str(60 * _MB)}, [b"x" * _MB] * 60),
                                 ({}, [b"x" * _MB] * 3)):
-            with patch("app.body_limit.increment") as count, \
-                 patch("app.body_limit.log") as record:
+            with patch("az_core.body_limit.increment") as count, \
+                 patch("az_core.body_limit.log") as record:
                 seen = _through_the_installed_ceiling(path, {**presented, **headers}, pieces)
             assert seen["reached"] is None and "raised" not in seen, path   # never read
             assert seen["sent"][0]["status"] == 401, path
@@ -479,7 +479,7 @@ def test_a_default_switched_off_does_not_hand_a_door_to_everyone():
 def test_a_figure_of_zero_or_less_is_a_mistake_not_an_exemption():
     """An upload size of 0 MB must not read as "no ceiling on the upload
     door". None is the one way to ask for that."""
-    with patch("app.body_limit.log") as record:
+    with patch("az_core.body_limit.log") as record:
         inst = BodySizeLimit(lambda *a: None, default_limit=100,
                              per_path={"/zero": 0, "/negative": -5, "/open": None,
                                        "/doc": 5000})
@@ -558,7 +558,7 @@ def test_a_signed_in_account_without_the_permission_is_refused_on_the_headers(ac
     import json
     member = account("member")
     for path in _doors():
-        with patch("app.body_limit.increment") as count, patch("app.body_limit.log") as record:
+        with patch("az_core.body_limit.increment") as count, patch("az_core.body_limit.log") as record:
             seen = _through_the_installed_ceiling(
                 path, {"Authorization": member, "Content-Length": str(3 * _MB)}, [b"x" * _MB] * 3)
         assert seen["reached"] is None and "raised" not in seen, path       # never read
@@ -656,7 +656,7 @@ def test_a_check_that_fails_is_a_503_not_a_lost_session():
     async def send(message):
         sent.append(message)
 
-    with patch("app.body_limit.log") as record:
+    with patch("az_core.body_limit.log") as record:
         mw = BodySizeLimit(inner, default_limit=100, per_path={"/doc": 5000}, wider_for=broken)
         asyncio.run(mw({"type": "http", "path": "/doc",
                         "headers": [(b"authorization", b"Bearer x")]}, receive, send))

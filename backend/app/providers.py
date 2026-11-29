@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 
 import requests as req
 
-from app import model_catalog
+from az_core import model_catalog
 from app.env_flags import flag, stated
 
 logger = logging.getLogger(__name__)

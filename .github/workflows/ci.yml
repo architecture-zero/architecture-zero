@@ -228,8 +228,13 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
+      # az_core from this checkout's source, not the release the image pins:
+      # the suite is what proves a change to the package before it is tagged
+      # (packages/az-core/README.md). The image build below installs the pin.
       - name: Install dependencies
-        run: pip install -r backend/requirements-dev.txt
+        run: |
+          pip install -r backend/requirements-dev.txt
+          pip install --no-deps -e packages/az-core
       # chromadb's native stack (hnswlib) can crash the INTERPRETER at
       # teardown on Linux - SIGSEGV on 3.12, SIGABRT on 3.11 - AFTER the
       # session completed and every test passed (a fully green summary,

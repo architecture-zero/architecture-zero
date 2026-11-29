@@ -21,7 +21,7 @@ import time
 import threading
 import datetime as _dt
 
-from app import model_catalog
+from az_core import model_catalog
 from app.agent import get_active_tools, execute_tool, TurnToolBudget
 from app.config import get_system_prompt
 from app.db import get_session

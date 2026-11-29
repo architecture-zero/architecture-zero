@@ -25,6 +25,13 @@ RUN python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; Text
 # cache (fastembed skips the download, the load dies on the missing quantized
 # file). rerank.py loads custom models from the same subdir.
 RUN python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; from fastembed.common.model_description import ModelSource; TextCrossEncoder.add_custom_model(model='Xenova/ms-marco-MiniLM-L-6-v2-int8', sources=ModelSource(hf='Xenova/ms-marco-MiniLM-L-6-v2'), model_file='onnx/model_quantized.onnx', size_in_gb=0.03); TextCrossEncoder(model_name='Xenova/ms-marco-MiniLM-L-6-v2-int8', cache_dir='/app/models/custom')"
+# The shared modules (az_core): one released wheel, pinned by its sha256, so
+# pip refuses any other bytes. On its own line and alone: hash-checking mode
+# applies to every requirement in a file, and the package declares no
+# dependencies (the pins above are the ones that apply). After the model
+# layers, so a version bump does not download them again.
+COPY requirements-core.txt .
+RUN pip install --no-cache-dir --no-deps --require-hashes -r requirements-core.txt
 COPY ./app ./app
 COPY ./scripts ./scripts
 COPY ./eval-questions.json ./eval-questions.json

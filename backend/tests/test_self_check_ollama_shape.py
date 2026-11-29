@@ -26,7 +26,7 @@ import inspect
 
 import pytest
 
-from app import self_check
+from az_core import self_check
 from app.config import get_config, set_config
 
 

@@ -5,7 +5,7 @@ A restore replaces the database whole, so every refresh token revoked after
 the archive was taken - a sign-out, a password change, a deactivation - came
 back live until its own expiry, and no boot could tell. FIX: a restore writes
 restored.json into the data directory; the next boot revokes every session in
-the database, records it, logs it and deletes the flag (app/restore_flag.py).
+the database, records it, logs it and deletes the flag (az_core/restore_flag.py).
 
 The two boot tests are real boots: `import app.main` in an interpreter of its
 own, on an archive copy of this suite's database, with the flag in that
@@ -95,7 +95,7 @@ def _flag(directory: Path, body: str = None) -> Path:
 @pytest.fixture
 def lines(monkeypatch):
     """Every line the reader logs, INFO and ERROR, in order."""
-    from app import restore_flag
+    from az_core import restore_flag
     seen = []
     monkeypatch.setattr(restore_flag, "log", lambda e, **kw: seen.append(("info", e, kw)))
     monkeypatch.setattr(restore_flag, "log_error", lambda e, **kw: seen.append(("error", e, kw)))
@@ -180,7 +180,7 @@ def test_a_boot_with_no_flag_keeps_every_session(tmp_path, owner_id):
 
 def test_no_flag_changes_nothing(put_back, tmp_path, owner_id, lines):
     """CONTROL. No flag: nothing read, nothing revoked, nothing logged."""
-    from app.restore_flag import consume_restore_flag
+    from az_core.restore_flag import consume_restore_flag
     _add_sessions(owner_id, "token_9f8e7d6c5b4a3210")
     live = _live()
     assert consume_restore_flag(str(tmp_path)) is None
@@ -191,7 +191,7 @@ def test_the_flag_revokes_every_live_session_once(put_back, tmp_path, owner_id, 
     """FIX. Every live refresh token is revoked in one pass, the log line
     carries the count and the flag's fields, and the flag is gone - so the
     next boot, with sessions opened since, revokes nothing."""
-    from app.restore_flag import consume_restore_flag
+    from az_core.restore_flag import consume_restore_flag
     _add_sessions(owner_id, "token_9f8e7d6c5b4a3210", "token_0123456789abcdef")
     live = _live()
     flag = _flag(tmp_path)
@@ -217,7 +217,7 @@ def test_an_unreadable_flag_still_revokes_and_is_deleted(put_back, tmp_path, own
     """FIX. A flag that is not a small JSON object fails toward one more
     sign-in: every session is revoked all the same, the flag is deleted, and
     the boot says the flag was unreadable at ERROR."""
-    from app.restore_flag import consume_restore_flag
+    from az_core.restore_flag import consume_restore_flag
     _add_sessions(owner_id, "token_9f8e7d6c5b4a3210")
     flag = _flag(tmp_path, body)
 
@@ -233,7 +233,7 @@ def test_a_failed_revoke_keeps_the_flag_for_the_next_boot(put_back, tmp_path, ow
     ERROR - nothing is deleted on a promise. The next boot, with the database
     back, revokes and deletes it."""
     import app.db
-    from app.restore_flag import consume_restore_flag
+    from az_core.restore_flag import consume_restore_flag
     _add_sessions(owner_id, "token_9f8e7d6c5b4a3210")
     live = _live()
     flag = _flag(tmp_path)
@@ -258,7 +258,7 @@ def test_a_failed_revoke_keeps_the_flag_for_the_next_boot(put_back, tmp_path, ow
 def test_a_flag_that_cannot_be_deleted_is_named_at_error(put_back, tmp_path, owner_id, lines, monkeypatch):
     """FIX. The revoke stands when the flag cannot be removed, and the ERROR
     line says every boot will revoke again until someone removes it."""
-    from app import restore_flag
+    from az_core import restore_flag
     _add_sessions(owner_id, "token_9f8e7d6c5b4a3210")
     _flag(tmp_path)
 
@@ -284,7 +284,7 @@ def test_a_directory_in_the_flags_place_revokes_and_is_named_at_error(put_back, 
     is not a flag this platform wrote, and the safe side is one more
     sign-in - and, since it cannot be removed as a file, the ERROR line says
     every boot will revoke again until someone does."""
-    from app.restore_flag import consume_restore_flag
+    from az_core.restore_flag import consume_restore_flag
     _add_sessions(owner_id, "token_9f8e7d6c5b4a3210")
     (tmp_path / FLAG).mkdir()
 
@@ -298,7 +298,7 @@ def test_a_directory_in_the_flags_place_revokes_and_is_named_at_error(put_back, 
 def test_the_reader_never_raises(tmp_path, monkeypatch, lines):
     """FIX. A boot never dies here: anything the reader did not expect is one
     ERROR line, and the flag is left for the next boot."""
-    from app import restore_flag
+    from az_core import restore_flag
     _flag(tmp_path)
 
     def _boom(data_dir=None):
@@ -314,7 +314,7 @@ def test_the_flag_is_read_where_force_rebuild_is_read():
     names backend/data/ for one names the right place for the other."""
     from app import chroma_maintenance
     from app.database import _CHROMA_PATH
-    from app.restore_flag import RESTORE_FLAG_FILE, flag_path
+    from az_core.restore_flag import RESTORE_FLAG_FILE, flag_path
     assert RESTORE_FLAG_FILE == FLAG
     assert os.path.dirname(flag_path()) == os.path.abspath(_CHROMA_PATH)
     assert chroma_maintenance._FORCE_REBUILD_FILE == "force-rebuild.json"

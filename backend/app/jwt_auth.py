@@ -847,7 +847,7 @@ def permission_guard(scope: str):
 
 
 def door_guard(guards: dict):
-    """The body ceiling's check for its document doors (app/body_limit.py).
+    """The body ceiling's check for its document doors (az_core/body_limit.py).
     `guards` names, for each door's path, its route's guard as a function of
     the Authorization header - permission_guard(scope) for a route that asks
     require_permission(scope). The check is asked before a byte of the body

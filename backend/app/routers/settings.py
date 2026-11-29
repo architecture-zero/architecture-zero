@@ -21,7 +21,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app import model_catalog
+from az_core import model_catalog
 from app.config import set_config, encrypt_secret
 from app.logger import log, log_error
 from app.jwt_auth import get_current_user, require_owner, require_step_up
@@ -32,7 +32,7 @@ from app.providers import (ENABLE_OLLAMA, ENABLE_ANTHROPIC, ENABLE_OPENAI,
                            _get_runtime, _get_runtime_bool)
 from app.runtime_config import (_config_or_default, _ollama_get, DEFAULT_MODEL,
                                 RAG_SIMILARITY_THRESHOLD)
-from app.self_check import ollama_model_list
+from az_core.self_check import ollama_model_list
 
 router = APIRouter()
 

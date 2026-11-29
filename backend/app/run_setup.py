@@ -52,7 +52,7 @@ def run_setup_stamp(options: dict) -> str:
     """The stamp for one run: 16 hex characters, the same for every row of
     the run. `options` is the run's own arguments - writer, use_rag,
     n_results, retrieval_only, use_peers and whatever else the runner takes."""
-    from app.boot_history import current_sha
+    from az_core.boot_history import current_sha
     from app.config import get_all_config, is_secret_config_key
     settings = {}
     for k, v in get_all_config().items():

@@ -2,7 +2,7 @@
 
 uvicorn logs every request's path WITH its query string, and a query string
 can carry what no log should keep (a question asked by URL, an authorization
-code). app/access_log.py cuts it off on the access line and the WebSocket
+code). az_core/access_log.py cuts it off on the access line and the WebSocket
 handshake lines, and app.main installs it at import.
 
 The first two tests start a real uvicorn with the flags the image starts the
@@ -55,7 +55,7 @@ async def app(scope, receive, send):
     await send({{"type": "http.response.body", "body": b"ok"}})
 '''
 # What app.main runs at import.
-INSTALL = "from app import access_log\naccess_log.install()\n"
+INSTALL = "from az_core import access_log\naccess_log.install()\n"
 
 _HEAD = b"Host: h\r\nConnection: close\r\n\r\n"
 _Q = b"q=" + CANARY.encode() + b"&n=8"
@@ -186,7 +186,7 @@ def test_fix_app_main_installs_the_filter_once_on_each_logger():
     """FIX: importing the app installs the filter on the access logger and on
     the logger the WebSocket lines use - once, however often it runs."""
     import app.main  # noqa: F401 - the import is what installs it
-    from app import access_log
+    from az_core import access_log
     assert set(access_log.LOGGERS) == {"uvicorn.access", "uvicorn.error"}
     for name in access_log.LOGGERS:
         assert len(_marked(name)) == 1, name
@@ -200,7 +200,7 @@ def _emit(name, msg, *args):
     """What one record on logger `name` formats to, with the filter on where
     the code has one (the CONTROLs below run on the code before it too)."""
     try:
-        from app import access_log
+        from az_core import access_log
     except ImportError:
         access_log = None
     if access_log is not None:
@@ -258,7 +258,7 @@ def test_control_an_odd_record_is_kept_and_never_raises():
     None, bytes, a nested tuple, an object that cannot be printed - goes
     through the filter on both loggers without an exception and is kept."""
     try:
-        from app import access_log
+        from az_core import access_log
     except ImportError:
         return
     filters = [access_log.DropQueryStrings()]

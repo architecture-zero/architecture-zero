@@ -28,9 +28,9 @@ from app.redis_client import redis_status
 from app.security import get_security_config
 from app.metrics import get_last_request_at, get_snapshot, prometheus_text
 from app.alerting import get_config as get_alert_config
-from app.self_check import ollama_model_list
+from az_core.self_check import ollama_model_list
 from app import corpus_scan as _corpus_scan
-from app import model_catalog
+from az_core import model_catalog
 from app.runtime_config import (_config_or_default, _ollama_get, DEFAULT_MODEL,
                                 RAG_ONLY_MODE, PII_SCAN_MODE, PII_OUTPUT_MODE,
                                 COMP_FIGURE_GUARD,
@@ -61,7 +61,7 @@ def health():
     never calls it (2026-10-07, the AZ-02 security read's Info): "connected",
     "unreachable" (degraded), or why there is no word - pending, stale, off,
     skipped."""
-    from app.self_check import ollama_readiness
+    from az_core.self_check import ollama_readiness
     word = ollama_readiness()
     if word == "unreachable":
         return {"status": "degraded", "ollama": "unreachable"}
@@ -95,13 +95,13 @@ def health_ready():
     # restarts with zero alerts on 2026-08-20. Cheap and inert by design: reads
     # a small JSON file, never touches Chroma, so the probe can never become the
     # outage (that incident's own finding was that an in-process write probe
-    # WOULD be the segfault). The word comes from app/boot_history.py, which
+    # WOULD be the segfault). The word comes from az_core/boot_history.py, which
     # also logs it when it changes (never per request): "looping (N boots/Ws)"
     # fails readiness; "ok", "unwatched" (built without GIT_SHA), "unrecorded"
     # (this boot's stamp could not be written) and "unavailable" pass - fail
     # open, but said (the 2026-10-08 read).
     try:
-        from app.boot_history import crash_loop_readiness
+        from az_core.boot_history import crash_loop_readiness
         checks["crash_loop"], _loop_failing = crash_loop_readiness()
     except Exception as e:
         logging.getLogger("uvicorn.error").warning("readiness: crash-loop check unavailable: %s", f"{type(e).__name__}: {e}"[:300])
@@ -123,7 +123,7 @@ def health_ready():
     # pass, so a broken lane read ready).
     # The reason stays in the Owner's /api/health/detailed - this body says
     # pass/fail.
-    from app.self_check import log_readiness_change, rag_readiness
+    from az_core.self_check import log_readiness_change, rag_readiness
     checks["rag"], _rag_failing = rag_readiness()
     log_readiness_change(checks["rag"], _rag_failing)
     if _rag_failing:
@@ -133,7 +133,7 @@ def health_ready():
     # without Redis, and cloud providers work without Ollama) - the self-check
     # timer's last pass, never probed here (2026-10-07, the AZ-02 security
     # read's Info: each anonymous hit pinged Redis and read Ollama's model list).
-    from app.self_check import ollama_readiness, redis_readiness
+    from az_core.self_check import ollama_readiness, redis_readiness
     checks["redis"] = redis_readiness()
     checks["ollama"] = ollama_readiness()
 
@@ -298,10 +298,10 @@ _OTEL_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 @router.get("/api/health/detailed")
 def health_detailed(current_user: dict = Depends(require_owner)):
     import time as _time
-    from app.self_check import probe_disk, probe_ollama, ollama_enabled, rag_status
+    from az_core.self_check import probe_disk, probe_ollama, ollama_enabled, rag_status
     result: dict = {}
 
-    # Disk usage - the same probe the instance's own timer runs (app/self_check.py),
+    # Disk usage - the same probe the instance's own timer runs (az_core/self_check.py),
     # so what this route shows is what the timer checks.
     result["disk"] = probe_disk(_DATA_DIR)
 
@@ -309,12 +309,12 @@ def health_detailed(current_user: dict = Depends(require_owner)):
     # re-run: a pass can take half a minute when the embed service is down.
     result["rag"] = rag_status()
 
-    # The crash-loop check's word with what it read (app/boot_history.py), so
+    # The crash-loop check's word with what it read (az_core/boot_history.py), so
     # an Owner can see when the check is off - "unwatched" or "unrecorded" -
     # and not only in an anonymous readiness body (the 2026-10-08 read). A module
     # that cannot load costs this one entry, never the whole view.
     try:
-        from app.boot_history import crash_loop_status
+        from az_core.boot_history import crash_loop_status
         result["crash_loop"] = crash_loop_status()
     except Exception:
         result["crash_loop"] = {"state": "unavailable", "failing": False}

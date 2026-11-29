@@ -33,7 +33,7 @@ def log_audit_entry(
     """One audit row per answered turn.
 
     comp_out_masked (2026-11-06): how many pay figures the comp guard masked
-    in the answer (app/pii.py _COMP_FIGURE). NULL when COMP_FIGURE_GUARD is
+    in the answer (az_core/pii.py _COMP_FIGURE). NULL when COMP_FIGURE_GUARD is
     off or the lane never filtered; 0 is a real "none found".
 
     peer_sources (2026-11-06): "peer: source" for every federation piece that

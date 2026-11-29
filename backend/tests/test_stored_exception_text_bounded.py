@@ -165,7 +165,7 @@ def test_a_refused_peer_url_is_recorded_type_first(monkeypatch):
 def test_the_disk_probe_error_is_bounded_and_typed(monkeypatch):
     """probe_disk kept {"error": str(e)}, whole and untyped; the detailed
     health view serves it (2026-10-31)."""
-    from app import self_check
+    from az_core import self_check
 
     def _boom(path):
         raise OSError(_LONG)

@@ -14,7 +14,7 @@ import pytest
 import requests
 
 import app.routers.settings as s
-from app import model_catalog
+from az_core import model_catalog
 
 
 def _resp(status):

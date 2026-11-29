@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import pytest
 
-from app import self_check
+from az_core import self_check
 
 SAVED = "Acme Assistant"
 PRODUCT = "Architecture Zero"
@@ -262,7 +262,7 @@ def test_an_alert_is_still_composed_when_the_setting_cannot_be_read(
 
 def test_the_shared_module_alerts_as_before_on_a_surface_without_the_reader(
         monkeypatch, tmp_path, titles, save_name):
-    """app/self_check.py is one text on every surface that carries it, and a
+    """az_core/self_check.py is one text on every surface that carries it, and a
     surface may take the file before its config has instance_name. There an
     alert carries what it always did - the variable, else the product's
     name - so the file can be copied as it is."""

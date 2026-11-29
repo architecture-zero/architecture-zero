@@ -203,7 +203,7 @@ def _snapshot() -> dict:
     # configured default_model, so a default set in the admin with no pin was
     # recorded as a model that was not answering (2026-10-03).
     # A family alias is recorded as the version it answers with right now.
-    from app import model_catalog
+    from az_core import model_catalog
     snap["default_model"] = model_catalog.resolve(
         get_config("chat_model", "").strip()
         or _config_or_default("default_model", DEFAULT_MODEL))

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app import turn_guard
+from az_core import turn_guard
 from app.history import load_history
 
 

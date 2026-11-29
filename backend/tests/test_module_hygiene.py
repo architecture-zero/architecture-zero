@@ -298,9 +298,6 @@ _ALLOWED_UNCALLED = {
         "the no-password sentinel an SSO door stamps; this surface has no SSO "
         "yet and the rule rides so a port inherits it (the comment above "
         "UNUSABLE_PASSWORD_PREFIX)",
-    "app/pii.py:redact_output":
-        "the one-shot oracle the streaming OutputFilter is property-tested "
-        "against (test_output_pii.py)",
     "app/state_store.py:put_if_absent":
         "the single-use primitive an SSO door burns its one-time state with; "
         "this surface has no SSO door yet",
@@ -318,6 +315,11 @@ def _shipped_modules():
                 # surfaces reaches none of them: a fleet drift script lists
                 # hundreds as strings, which hid two uncalled ones where it runs.
                 and p.relative_to(APP.parent).as_posix() != "scripts/check_fleet_drift.py")
+    # The az_core package ships in the image too (requirements-core.txt,
+    # 2026-11-29): a function of this backend that only a packaged module
+    # calls (alerting.fire, from the self check) is reached.
+    import az_core
+    yield from sorted(pathlib.Path(az_core.__file__).resolve().parent.glob("*.py"))
 
 
 def _docstrings(tree):

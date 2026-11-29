@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import app.routers.settings as s
-from app import model_catalog
+from az_core import model_catalog
 
 
 @pytest.fixture(autouse=True)

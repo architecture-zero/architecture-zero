@@ -123,7 +123,7 @@ def presents_a_credential(authorization: str) -> bool:
     accepts: the watcher's service key, or an unexpired session token it
     signed.
 
-    The body ceiling (app/body_limit.py) asks this before it lets a caller
+    The body ceiling (az_core/body_limit.py) asks this before it lets a caller
     through a DOOR - a path that takes a document, and so carries a wider
     figure than the default - and it asks whatever ENABLE_AUTH says. With
     auth off the middleware below admits everyone, and the routes that take

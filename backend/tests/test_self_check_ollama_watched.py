@@ -23,7 +23,7 @@ import threading
 
 import pytest
 
-from app import self_check
+from az_core import self_check
 
 
 class _Answer:

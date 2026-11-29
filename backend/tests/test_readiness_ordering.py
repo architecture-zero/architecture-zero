@@ -25,7 +25,7 @@ import time
 
 import pytest
 
-from app import self_check as sc
+from az_core import self_check as sc
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def lane(monkeypatch):
     # route asks crash_loop_readiness since 2026-10-08 - the old stub of
     # crash_loop_state no longer fit its call, so these tests read "unavailable".
     try:
-        import app.boot_history as _boot_history
+        import az_core.boot_history as _boot_history
         monkeypatch.setattr(_boot_history, "crash_loop_readiness", lambda now=None: ("ok", False))
     except ImportError:
         pass

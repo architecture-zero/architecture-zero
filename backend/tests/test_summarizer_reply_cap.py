@@ -22,7 +22,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app import model_catalog, providers
+from app import providers
+from az_core import model_catalog
 from app.routers import chat as chat_mod
 
 _TURNS = [SimpleNamespace(role="user", content="What did we decide about the rollout?"),

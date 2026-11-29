@@ -295,7 +295,7 @@ def test_fix_a_posted_body_past_the_peer_door_ceiling_is_refused(client, door):
     what uvicorn held the GET's whole request head to. Refused before the
     parse, the store never asked."""
     from app.main import PEER_DOOR_BODY_BYTES, app as live_app
-    from app.body_limit import BodySizeLimit
+    from az_core.body_limit import BodySizeLimit
     assert PEER_DOOR_BODY_BYTES == 64 * 1024
     m = next(m for m in live_app.user_middleware if m.cls is BodySizeLimit)
     assert m.kwargs["per_path"]["/api/query-kb"] == PEER_DOOR_BODY_BYTES

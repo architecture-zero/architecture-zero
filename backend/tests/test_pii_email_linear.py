@@ -30,7 +30,7 @@ import time
 
 import pytest
 
-from app import pii
+from az_core import pii
 
 OLD_EMAIL = re.compile(r'\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b')
 N = 80_000

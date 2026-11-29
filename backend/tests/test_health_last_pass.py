@@ -17,7 +17,7 @@ import pytest
 import redis
 import requests
 
-from app import self_check as sc
+from az_core import self_check as sc
 
 _BOUND = 2 * 300 + 60   # two intervals and a minute, at the 300 s interval
 
@@ -63,7 +63,7 @@ def watched(monkeypatch):
     monkeypatch.setattr(sc, "_rag_last", {"state": "ok", "reason": None, "at": time.time()}, raising=False)
     monkeypatch.setattr(sc, "_last_failing", ())
     try:
-        import app.boot_history as _boot_history
+        import az_core.boot_history as _boot_history
         monkeypatch.setattr(_boot_history, "crash_loop_readiness", lambda now=None: ("ok", False))
     except ImportError:
         pass
