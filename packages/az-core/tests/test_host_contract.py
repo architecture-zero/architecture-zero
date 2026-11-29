@@ -1,0 +1,127 @@
+"""The host contract stays exact, and check() names what is missing.
+
+These run with no backend installed: the modules are read as source, and the
+check is driven against a stand-in `app` package put in sys.modules.
+"""
+
+import ast
+import pathlib
+import sys
+import tomllib
+import types
+
+import pytest
+
+import az_core
+from az_core import host_contract
+
+SRC = pathlib.Path(az_core.__file__).resolve().parent
+PYPROJECT = SRC.parents[1] / "pyproject.toml"
+OWN = {"__init__.py", "host_contract.py"}
+
+
+def _modules():
+    return sorted(p for p in SRC.glob("*.py") if p.name not in OWN)
+
+
+def _host_uses(path):
+    """{module: names} for every `app` import in one module's source:
+    `from app.x import a` reads a from app.x; `from app import x` reads
+    whatever attributes the module then takes from x."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    uses, aliases = {}, {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                assert not a.name.startswith("app."), (
+                    f"{path.name}: `import {a.name}` - use `from {a.name} import ...` "
+                    "so the contract can see the names")
+        if isinstance(node, ast.ImportFrom) and node.module and (
+                node.module == "app" or node.module.startswith("app.")):
+            if node.module == "app":
+                for a in node.names:
+                    aliases[a.asname or a.name] = "app." + a.name
+                    uses.setdefault("app." + a.name, set())
+            else:
+                uses.setdefault(node.module, set()).update(a.name for a in node.names)
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                and node.value.id in aliases):
+            uses[aliases[node.value.id]].add(node.attr)
+    return uses
+
+
+def _all_uses():
+    total = {}
+    for p in _modules():
+        for module, names in _host_uses(p).items():
+            total.setdefault(module, set()).update(names)
+    return total
+
+
+def test_the_package_holds_the_nine_modules():
+    assert [p.stem for p in _modules()] == sorted([
+        "access_log", "body_limit", "boot_history", "closing_stream",
+        "model_catalog", "pii", "restore_flag", "self_check", "turn_guard"])
+
+
+def test_every_host_name_a_module_uses_is_in_the_contract():
+    uses = _all_uses()
+    unlisted = sorted(f"{m}.{n}" for m, names in uses.items() for n in names
+                      if n not in host_contract.HOST.get(m, ()))
+    unlisted += sorted(m for m in uses if m not in host_contract.HOST)
+    assert not unlisted, f"used by az_core but not in HOST: {unlisted}"
+
+
+def test_the_contract_lists_nothing_no_module_uses():
+    uses = _all_uses()
+    stale = sorted(m for m in host_contract.HOST if m not in uses)
+    stale += sorted(f"{m}.{n}" for m, names in host_contract.HOST.items()
+                    for n in names if n not in uses.get(m, set()))
+    assert not stale, f"in HOST but used by no module: {stale}"
+
+
+def test_no_module_imports_another_through_the_host():
+    """A packaged module that reached a sibling as `app.<sibling>` would break
+    on every backend that deleted its copy: siblings import as az_core.*."""
+    own = {p.stem for p in _modules()}
+    crossed = sorted(m for m in _all_uses() if m.split(".", 1)[1] in own)
+    assert not crossed, crossed
+
+
+@pytest.fixture
+def stand_in_host(monkeypatch):
+    """A fake `app` package that meets the contract, entry by entry."""
+    root = types.ModuleType("app")
+    root.__path__ = []
+    monkeypatch.setitem(sys.modules, "app", root)
+    for module, names in host_contract.HOST.items():
+        mod = types.ModuleType(module)
+        for n in names:
+            setattr(mod, n, object())
+        monkeypatch.setitem(sys.modules, module, mod)
+        setattr(root, module.split(".", 1)[1], mod)
+    return root
+
+
+def test_check_passes_when_the_host_offers_every_name(stand_in_host):
+    assert host_contract.missing() == []
+    host_contract.check()
+
+
+def test_check_names_a_missing_name(stand_in_host, monkeypatch):
+    monkeypatch.delattr(sys.modules["app.logger"], "log_error")
+    assert host_contract.missing() == ["app.logger.log_error"]
+    with pytest.raises(RuntimeError, match=r"app\.logger\.log_error"):
+        host_contract.check()
+
+
+def test_check_names_a_module_that_will_not_import(stand_in_host, monkeypatch):
+    monkeypatch.delitem(sys.modules, "app.audit")
+    gone = host_contract.missing()
+    assert len(gone) == 1 and gone[0].startswith("app.audit ("), gone
+
+
+def test_the_version_is_the_pyproject_version():
+    with open(PYPROJECT, "rb") as f:
+        assert az_core.__version__ == tomllib.load(f)["project"]["version"]

@@ -1,0 +1,57 @@
+name: az-core release
+
+# A tag az-core-v<version> publishes that version of packages/az-core as a
+# wheel on a GitHub Release, with the wheel's sha256 in the notes. Backends pin
+# the wheel by that hash (packages/az-core/README.md). Only this workflow makes
+# a release, always from the tagged commit, after the package's tests pass.
+on:
+  push:
+    tags:
+      - "az-core-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: build and publish
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: The tag names the package's version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#az-core-v}"
+          ver="$(python -c "import tomllib; print(tomllib.load(open('packages/az-core/pyproject.toml','rb'))['project']['version'])")"
+          if [ "$tag" != "$ver" ]; then
+            echo "::error::tag $GITHUB_REF_NAME names $tag, pyproject.toml says $ver"
+            exit 1
+          fi
+          echo "VERSION=$ver" >> "$GITHUB_ENV"
+      - name: The package's tests
+        run: |
+          pip install pytest==9.1.1
+          pip install --no-deps -e packages/az-core
+          python -m pytest packages/az-core/tests -q
+      - name: Build the wheel
+        run: pip wheel --no-deps -w dist packages/az-core
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          whl="dist/az_core-${VERSION}-py3-none-any.whl"
+          test -f "$whl"
+          sum="$(sha256sum "$whl" | cut -d' ' -f1)"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$whl")"
+          printf 'az-core %s, built from %s.\n\nPin it in backend/requirements-core.txt:\n\n```\naz-core @ %s --hash=sha256:%s\n```\n' \
+            "$VERSION" "$GITHUB_SHA" "$url" "$sum" > notes.md
+          # --latest=false: the repository's Latest release stays the product's
+          # own (v0.x), never a package build.
+          gh release create "$GITHUB_REF_NAME" "$whl" --title "az-core $VERSION" --notes-file notes.md --verify-tag --latest=false
+          echo "published $url sha256:$sum"

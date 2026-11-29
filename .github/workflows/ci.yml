@@ -190,7 +190,7 @@ jobs:
       # Without the confidence filter this flags every subprocess call and
       # every assert, and a job that is noisy by default is a job people learn
       # to skim past, which is the same outcome as not running it.
-      - run: bandit -r backend/app extractor -ll -ii --exclude extractor/tests
+      - run: bandit -r backend/app packages/az-core/src extractor -ll -ii --exclude extractor/tests
 
   # The overlapping layer: the same dependency set plus the lockfiles, the
   # container definitions and the compose files, scanned for vulnerabilities,
@@ -254,6 +254,37 @@ jobs:
           tests = int(s.get("tests", 0)); fail = int(s.get("failures", 0)); err = int(s.get("errors", 0))
           print(f"junit verdict: {tests} tests, {fail} failures, {err} errors")
           sys.exit(0 if tests and not fail and not err else 1)
+          EOF
+
+  # The shared modules' package (packages/az-core): its own tests (the host
+  # contract stays exact) and a wheel that builds and holds every module. A
+  # release is a tag on a commit this job passed on (az-core-release.yml).
+  az-core:
+    name: az-core package (contract, wheel)
+    runs-on: ubuntu-26.04
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: The package's tests
+        run: |
+          pip install pytest==9.1.1
+          pip install --no-deps -e packages/az-core
+          python -m pytest packages/az-core/tests -q
+      - name: The wheel builds and holds every module
+        shell: bash
+        run: |
+          pip wheel --no-deps -w dist packages/az-core
+          python - <<'EOF'
+          import glob, pathlib, zipfile
+          whl, = glob.glob("dist/az_core-*.whl")
+          names = set(zipfile.ZipFile(whl).namelist())
+          src = sorted(p.name for p in pathlib.Path("packages/az-core/src/az_core").glob("*.py"))
+          missing = [n for n in src if "az_core/" + n not in names]
+          print(whl, "holds", len(src) - len(missing), "of", len(src), "modules")
+          raise SystemExit(f"missing from the wheel: {missing}" if missing else 0)
           EOF
 
   # The file reader's locked box (extractor/): the parse, the per-file clock,

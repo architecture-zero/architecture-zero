@@ -1,0 +1,4 @@
+# Build output: the wheel is built by the release workflow, never committed.
+build/
+dist/
+*.egg-info/

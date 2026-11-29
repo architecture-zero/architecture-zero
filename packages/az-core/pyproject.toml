@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "az-core"
+# The release tag is az-core-v<this>; the release workflow refuses a tag that
+# names any other version, and the package's tests hold az_core.__version__ to it.
+version = "1.0.0"
+description = "The modules every Architecture Zero backend shares, in one place."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+# None on purpose: these modules run inside a backend, and the backend's own
+# pins (fastapi, starlette, anyio, requests, SQLAlchemy, redis) are the ones
+# that apply. A version range here could only fight them.
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
