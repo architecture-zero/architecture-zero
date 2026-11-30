@@ -209,6 +209,17 @@ def live(tmp_path):
     srv.server_close()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX's")
+def test_the_socket_opens_to_the_boxs_group_and_no_one_else(live):
+    """The backends run as users of their own and join the box's group
+    (compose's group_add, 2026-11-30): owner and group may connect, others
+    may not. Until then the socket was 0o600 and only root reached it."""
+    import stat
+    _, srv = live
+    mode = stat.S_IMODE(os.stat(srv.server_address).st_mode)
+    assert mode == 0o660, oct(mode)
+
+
 def test_the_backend_client_and_the_server_agree_end_to_end(live):
     client, _ = live
     assert WORDS in client.extract_text("policy.pdf", pdf([WORDS]))

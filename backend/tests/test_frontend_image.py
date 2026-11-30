@@ -1,4 +1,5 @@
-"""The frontend's runtime image is a supported nginx, pinned by its stable branch.
+"""The frontend's runtime image is a supported nginx, pinned by its stable branch,
+and it runs as nginx's own unprivileged user.
 
 The frontend's last build stage serves the static bundle with nginx. It was
 FROM nginx:alpine, a floating tag: a build uses whatever image of that name
@@ -11,6 +12,9 @@ FIX: the runtime stage is a stable branch (an even minor) no older than 1.30,
 an alpine build, named by its branch - so a rebuild takes patch releases and
 never crosses to a branch nobody read the changes for. A floor, not a watch:
 a stable branch ends when the next one is cut (about once a year).
+FIX (2026-11-30, trivy's DS-0002): it is NGINX's unprivileged build of that
+branch, its last USER is nginx, and the nginx user owns the served files,
+which the start script rewrites in place.
 CONTROL: the build stage's image is as it was, and the runtime stage still
 copies the built bundle and the frontend's own nginx.conf.
 """
@@ -38,8 +42,9 @@ def _lines() -> list[str]:
 def _nginx_branch() -> tuple[int, int]:
     froms = [line.split()[1] for line in _lines() if re.match(r"\s*FROM\s+nginx", line)]
     assert len(froms) == 1, froms
-    named = re.fullmatch(r"nginx:(\d+)\.(\d+)-alpine", froms[0])
-    assert named, f"the runtime stage is pinned by branch as nginx:<major>.<minor>-alpine, not {froms[0]!r}"
+    named = re.fullmatch(r"nginxinc/nginx-unprivileged:(\d+)\.(\d+)-alpine", froms[0])
+    assert named, ("the runtime stage is pinned by branch as "
+                   f"nginxinc/nginx-unprivileged:<major>.<minor>-alpine, not {froms[0]!r}")
     return int(named.group(1)), int(named.group(2))
 
 
@@ -52,6 +57,13 @@ def test_the_runtime_stage_is_a_stable_nginx_branch():
 
 def test_the_runtime_stage_is_no_older_than_the_branch_this_was_read_against():
     assert _nginx_branch() >= OLDEST_ACCEPTED
+
+
+def test_the_runtime_stage_runs_as_nginx_and_owns_what_it_rewrites():
+    lines = [line.strip() for line in _lines()]
+    users = [line.split()[1] for line in lines if line.startswith("USER ")]
+    assert users and users[-1] == "nginx", users
+    assert any("chown -R nginx:nginx /usr/share/nginx/html" in line for line in lines)
 
 
 def test_control_the_build_stage_and_the_copies_are_as_they_were():

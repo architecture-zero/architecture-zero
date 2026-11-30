@@ -237,11 +237,13 @@ def make_server(path: str = SOCKET_PATH) -> _Server:
     except FileNotFoundError:
         pass
     server = _Server(path, _Handler)
-    # Owner only: this box's own user, and root, which connects regardless of
-    # the mode - the backend runs as root. Any other user in a container that
-    # mounts the volume cannot connect. (A backend moved to a non-root user
-    # would need a shared group here, 0o660.)
-    os.chmod(path, 0o600)
+    # Owner and group: this box's own user, and the users in its group (gid
+    # 10001, the box's own). Since the backends run as a user of their own
+    # (2026-11-30, the fleet desk's Stage 4) each backend joins this group
+    # (compose's group_add), which is how it connects; any other user in a
+    # container that mounts the volume still cannot. Until then the mode was
+    # 0o600 and only root, the backend's user then, could reach it.
+    os.chmod(path, 0o660)
     return server
 
 

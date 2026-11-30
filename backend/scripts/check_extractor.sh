@@ -180,7 +180,12 @@ print("client: a PDF and a docx read; no text, not a PDF and no socket each refu
 PY
 )
 
+# The reader runs as a user that is neither root nor the box's, joined to the
+# box's group (10001), as every backend runs since 2026-11-30 (compose's
+# group_add): it reads through only because the socket opens to that group. A
+# reader as root would connect whatever the socket's mode, and prove nothing.
 docker run --rm --name "$reader" --network none \
+    --user 10002:10002 --group-add 10001 \
     -v "$socket_volume:/run/extractor" \
     -v "$client:/check/text_extract.py:ro" \
     -v "$samples:/check/sample_files.py:ro" \

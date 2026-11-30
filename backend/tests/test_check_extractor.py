@@ -243,6 +243,10 @@ def test_a_throwaway_box_has_every_lock_the_client_sees_two_files_and_both_go_af
     assert len(reader) == 1
     reader = reader[0]
     assert reader[reader.index("--network") + 1] == "none"
+    # Neither root nor the box's own user, in the box's group: the path a
+    # non-root backend takes (2026-11-30). As root it would prove nothing.
+    assert reader[reader.index("--user") + 1] == "10002:10002"
+    assert reader[reader.index("--group-add") + 1] == "10001"
     mounts = _mounts(reader)
     assert mounts[0] == created + ":/run/extractor"
     assert mounts[1].endswith("/surface/backend/app/text_extract.py:/check/text_extract.py:ro")

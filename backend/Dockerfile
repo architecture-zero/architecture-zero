@@ -39,6 +39,24 @@ COPY ./eval-questions.json ./eval-questions.json
 # shared volume works whichever container mounts it first; the extractor
 # image makes the same folder the same way.
 RUN mkdir -p /run/extractor && chmod 1777 /run/extractor
+# The backend runs as a user of its own, not root (2026-11-30; trivy's
+# DS-0002). APP_UID / APP_GID are build arguments because the data folder
+# arrives as a bind mount of a host folder and keeps that folder's owner: the
+# user here must be one that owns it. 10001 by default; a host whose folders
+# belong to another account builds with that account's ids (docs/runbook.md,
+# "Upgrading to a non-root backend"). The folders the app writes inside the
+# image are its own: /app/data (the mount point; the volume's owner wins when
+# one is mounted) and /app/logs (the log file, which went quietly missing for
+# a user that could not create the folder). It reaches the extractor through
+# the extractor's group, which compose adds (group_add).
+ARG APP_UID=10001
+ARG APP_GID=10001
+RUN groupadd --system --gid "$APP_GID" app \
+    && useradd --system --uid "$APP_UID" --gid app --home-dir /home/app \
+       --create-home --shell /usr/sbin/nologin app \
+    && mkdir -p /app/data /app/logs \
+    && chown app:app /app/data /app/logs
+USER app
 # Build identity - passed by whatever builds this image; the shipped compose
 # file forwards `${GIT_SHA:-unknown}`. Surfaced at GET /api/version. Placed
 # last so changing it only rebuilds this tiny layer, not pip install / COPYs.

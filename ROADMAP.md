@@ -63,17 +63,14 @@ modules and their graduation policy live in [MODULES.md](MODULES.md).
   this list. (This entry said `/api/health/ready` treated only the database as
   critical; the answering provider stays advisory - one provider among
   several.)
-- **Non-root containers** - both images run as root, which trivy flags as
-  DS-0002 and which is worth fixing rather than arguing with. The reason it
-  is not a one-line change is the data directory: it arrives as a bind mount
-  of a host path, so it keeps that host directory's ownership, and a user
-  inside the container has to line up with a uid the template cannot know in
-  advance. Getting it right means creating the user, taking ownership of the
-  paths the image itself owns, and giving existing v0.1.x deployments an
-  upgrade note for the directory their new container would otherwise be
-  unable to write. Deferred with that reasoning in `.trivyignore` rather than
-  dropped out of the scanner's range, because a suppression nobody can read
-  is how a finding stops existing.
+- ~~**Non-root containers**~~ - SHIPPED 2026-11-30: the backend runs as a
+  user built from `APP_UID` / `APP_GID` (10001 by default; a host whose data
+  folder belongs to another account builds with that account's ids), owning
+  the folders the image writes; the frontend runs on NGINX's unprivileged
+  image; the extractor's socket opens to its group, which the backend joins.
+  DS-0002 is out of `.trivyignore`. The upgrade note for a data folder an
+  earlier version made is the runbook's "Upgrading to a non-root backend".
+  CI proves it end to end on every main push (`.github/scripts/check_nonroot.sh`).
 - ~~**FastAPI and starlette onto a fixed line**~~ - SHIPPED 2026-11-22:
   fastapi 0.162.7 and starlette 1.10.0, with starlette pinned on its own
   because fastapi no longer caps it. The seven starlette findings are out of

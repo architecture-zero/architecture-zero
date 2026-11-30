@@ -24,7 +24,13 @@ RUN npm run build
 # whatever image of that name the build host pulled last, and a host that
 # never pulls again keeps building on it. A stable branch ends when the
 # next is cut (about once a year): check nginx.org when you touch this.
-FROM nginx:1.30-alpine
+# NGINX's own unprivileged build of the same branch (2026-11-30, trivy's
+# DS-0002): it runs as the nginx user (uid 101), keeps its pid and temp files
+# in /tmp, and its entrypoint scripts skip what only root could do. This
+# server listens on 5173, which needs no privilege.
+FROM nginxinc/nginx-unprivileged:1.30-alpine
+# The two build steps below need root; the image runs as nginx again after.
+USER root
 # The base image's own packages, patched. The tag is rebuilt upstream on its
 # own schedule, so an Alpine security fix released since its last rebuild is
 # missing from it until the next one (the weekly image scan found libxml2's,
@@ -36,7 +42,11 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 # The shared /api proxy directives, included by both API locations. Not a
 # .conf, so nginx's conf.d glob never loads it on its own.
 COPY api-proxy.inc /etc/nginx/conf.d/api-proxy.inc
-# nginx:alpine runs everything in /docker-entrypoint.d/ before starting nginx.
+# The image runs everything in /docker-entrypoint.d/ before starting nginx.
 COPY docker-inject-env.sh /docker-entrypoint.d/40-inject-env.sh
-RUN chmod +x /docker-entrypoint.d/40-inject-env.sh
+# The start script rewrites the built files in place (sed -i writes a file
+# beside each one), so the nginx user owns the whole tree.
+RUN chmod +x /docker-entrypoint.d/40-inject-env.sh \
+    && chown -R nginx:nginx /usr/share/nginx/html
+USER nginx
 EXPOSE 5173

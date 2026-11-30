@@ -30,6 +30,8 @@ And since 1.4.0: `totp.matched_step(seed, code)`, the one check of an authentica
 
 And since 1.5.0: `env_num.env_int(name, default)` and `env_float(name, default)`, the one parser for a numeric setting read from the environment. An unset or blank variable takes the default; a value that is not a number refuses to boot with an error naming the variable and its default, never the value.
 
+1.6.0 changes no module here. The release carries the extractor image whose socket opens to its group (0o660), which a backend that runs as a user of its own joins, and `check_extractor.sh` reading through it as such a user (the non-root containers, 2026-11-30). A surface takes 1.6.0 in the same commit that gives its backend that user.
+
 The deploy scripts every backend runs on its build host (`wait_backend_healthy.sh`,
 `pull_bases.sh`, and since 1.2.0 `check_extractor.sh`) are not in the package:
 they are the core's `backend/scripts/`, which the core-scripts action

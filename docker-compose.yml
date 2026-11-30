@@ -22,7 +22,16 @@ services:
       context: ./backend
       args:
         GIT_SHA: ${GIT_SHA:-unknown}
+        # The user the backend runs as (backend/Dockerfile says why): it must
+        # own ./backend/data on this host. docs/runbook.md, "Upgrading to a
+        # non-root backend", has the one command for a folder made by root.
+        APP_UID: ${APP_UID:-10001}
+        APP_GID: ${APP_GID:-10001}
     container_name: az_backend
+    # The extractor's group (its socket opens to that group, extractor/server.py):
+    # how this non-root backend reaches it.
+    group_add:
+      - "10001"
     # Secrets and per-instance config live in .env on the HOST, never in this
     # file or the repo. Optional so a fresh clone starts with pure defaults;
     # copy .env.example to .env before real use (JWT_SECRET_KEY especially -

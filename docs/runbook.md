@@ -80,7 +80,8 @@ override was added; the README carries the same note).
     docker compose up -d --build
     bash backend/scripts/wait_backend_healthy.sh az_backend
 
-(`sudo` on a Linux host: the container wrote those files as root. The time in
+(`sudo` on a Linux host, unless the backend runs as your own account: see
+"Upgrading to a non-root backend" below. The time in
 the name is not decoration: `cp -a` into a directory that already exists puts
 the copy INSIDE it, so a name that can repeat - a fixed one, or a date alone
 on a day you update twice - is right once and wrong the next time.)
@@ -176,6 +177,33 @@ skipped every file, and the index already held the update's text. Between
 v0.1.0 and that day the two versions ingest a file the same way, so nothing
 was lost by it. A release that changes how a file is chunked or stamped would
 leave those files in the old shape until they next change.
+
+### Upgrading to a non-root backend
+
+From the main of 2026-11-30 on, the backend runs as a user of its own, uid
+and gid 10001 by default, and the frontend as nginx's own user; neither runs
+as root. Earlier versions ran the backend as root, so a data folder they made
+belongs to root, and the new backend cannot write it: it stops at its first
+write and the health check never passes. Hand the folder over once, with the
+stack stopped, before the first `up` of the new version:
+
+    docker compose stop
+    sudo chown -R 10001:10001 backend/data
+    docker compose up -d --build
+
+Or run the backend as your own account, so the folder is yours and copying it
+needs no `sudo` (the fleet's own host does this): set the two ids in `.env`,
+which compose reads when it builds, and hand the folder to yourself:
+
+    echo "APP_UID=$(id -u)" >> .env
+    echo "APP_GID=$(id -g)" >> .env
+    sudo chown -R "$(id -u):$(id -g)" backend/data
+    docker compose up -d --build
+
+Nothing else needs a hand. The extractor's socket opens to its own group and
+the backend joins that group (`group_add` in `docker-compose.yml`), and the
+frontend still listens on 5173. To go back to an earlier version, hand the
+folder back to root (`sudo chown -R 0:0 backend/data`) before its `up`.
 
 ### What the first boot after an update changes
 

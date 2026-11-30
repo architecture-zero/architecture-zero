@@ -381,6 +381,20 @@ jobs:
       # passing `npm run build` does not prove this path.
       - name: Build frontend image
         run: docker build ./frontend
+      # Every image runs as a user of its own (2026-11-30, trivy's DS-0002),
+      # proved end to end as a deploy runs them: a root-made data folder
+      # handed to the backend's user, the backend booted and writing, its log
+      # file there, no permission error, a PDF read through the extractor's
+      # socket as that user, and the frontend serving and proxying as nginx.
+      # The backend is built as 1001:1002, as the fleet's VM builds it, so it
+      # reaches the socket through the extractor's group, not as its owner.
+      - name: The images run as users of their own, end to end
+        run: |
+          docker build -q -t ci-backend:nonroot --build-arg APP_UID=1001 --build-arg APP_GID=1002 ./backend
+          docker build -q -t ci-frontend:nonroot ./frontend
+          docker build -q -t ci-extractor:nonroot ./extractor
+          APP_UID=1001 APP_GID=1002 bash .github/scripts/check_nonroot.sh \
+            ci-backend:nonroot ci-frontend:nonroot ci-extractor:nonroot
       # The extractor as compose runs it, with every lock the compose file
       # sets, checked by backend/scripts/check_extractor.sh (2026-11-29), the
       # script every deployed surface runs after its deploy: check_locks.py
