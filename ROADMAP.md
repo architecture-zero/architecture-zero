@@ -160,3 +160,11 @@ modules and their graduation policy live in [MODULES.md](MODULES.md).
   in `backend/requirements-core.txt`, so a fix is one change and a version
   bump. `az_core.host_contract` names every module of the backend the
   package uses; the backend checks it at boot and in its suite.
+- ~~**The deploy scripts and the scan's lister, shared too**~~ - SHIPPED
+  2026-11-29 (az-core 1.1.0, `.github/actions/core-scripts`): the image
+  lister is `az_core.scanned_images` and the advisory floors
+  `az_core.advisory_floors`, each run by a deployment's own tests against its
+  own files; `wait_backend_healthy.sh` and `pull_bases.sh` stay in
+  `backend/scripts/`, and a workflow elsewhere names them at one commit with
+  the core-scripts action (pinned by full sha). `pull_bases.sh` takes the
+  checkout to read as an argument; with none it reads this repository.

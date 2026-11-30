@@ -3,4 +3,4 @@
 # file - installed with --no-deps --require-hashes (the Dockerfile). A bump is
 # this line from the release's notes. Here, the image runs the release; CI and
 # local development test packages/az-core's source (an editable install).
-az-core @ https://github.com/architecture-zero/architecture-zero/releases/download/az-core-v1.0.0/az_core-1.0.0-py3-none-any.whl --hash=sha256:94810f961910c59e1577841d89d5000c70f979c03d2451a4bddd56451edf9e62
+az-core @ https://github.com/architecture-zero/architecture-zero/releases/download/az-core-v1.1.0/az_core-1.1.0-py3-none-any.whl --hash=sha256:ad03cdf7872f70bc2e6b274dd6288cfa7b1d68ac065777f2dbdde75607dce118
