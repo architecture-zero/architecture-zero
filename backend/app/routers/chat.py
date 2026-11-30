@@ -70,6 +70,7 @@ from app.runtime_config import (_config_or_default, DEFAULT_MODEL, RAG_ONLY_MODE
                                 _TOOL_RESULTS_DATA_RULE,
                                 data_rules_tool_results_on,
                                 _all_origins, _allow_all)
+from az_core.env_num import env_int
 
 logger = logging.getLogger(__name__)
 
@@ -133,8 +134,8 @@ def _origin_refusal(origin: str, host: str) -> str:
 router = APIRouter()
 
 
-GUEST_MAX_TURNS              = int(os.getenv("GUEST_MAX_TURNS", "10"))
-GUEST_MAX_TOKENS             = int(os.getenv("GUEST_MAX_TOKENS", "1024"))
+GUEST_MAX_TURNS              = env_int("GUEST_MAX_TURNS", "10")
+GUEST_MAX_TOKENS             = env_int("GUEST_MAX_TOKENS", "1024")
 # Eco Mode CONSUME floor: the local clearance a caller needs before federated
 # content may enter their answer. Member by default - a guest on a public demo
 # surface has no business reading another instance's corpus. See the gate in
@@ -142,7 +143,7 @@ GUEST_MAX_TOKENS             = int(os.getenv("GUEST_MAX_TOKENS", "1024"))
 # the peer. Lowered to the guest rung it no longer opens the lane on its own
 # (2026-11-20): a guest then asks only the peers GUEST_PEER_IDS names, each
 # lookup counted - _guest_peers below.
-PEER_CONSUME_MIN_LEVEL       = int(os.getenv("PEER_CONSUME_MIN_LEVEL", str(MEMBER_LEVEL)))
+PEER_CONSUME_MIN_LEVEL       = env_int("PEER_CONSUME_MIN_LEVEL", str(MEMBER_LEVEL))
 # Identity card - the owner's profile, pinned into the OWNER's chat turns so
 # the assistant knows who it's talking to independent of RAG retrieval
 # (retrieval can miss it when the query doesn't semantically match the

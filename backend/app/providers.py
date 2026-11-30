@@ -7,6 +7,7 @@ import requests as req
 
 from az_core import model_catalog
 from app.env_flags import flag, stated
+from az_core.env_num import env_int
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,7 @@ OLLAMA_BASE          = os.getenv("OLLAMA_BASE", "http://host.docker.internal:114
 # Context window for every Ollama request - see _ollama_options (Ollama's own
 # default is ~4k and it truncates the SYSTEM PROMPT away in silence). 0 = leave
 # it to Ollama.
-OLLAMA_NUM_CTX       = int(os.getenv("OLLAMA_NUM_CTX", "32768"))
+OLLAMA_NUM_CTX       = env_int("OLLAMA_NUM_CTX", "32768")
 # Service-token headers for an Ollama base behind Cloudflare Access (a remote
 # GPU box exposed through a tunnel). Empty = no extra headers.
 CF_ACCESS_CLIENT_ID  = os.getenv("CF_ACCESS_CLIENT_ID", "")

@@ -22,6 +22,7 @@ from az_core.pii import (build_blocklist, OutputFilter, normalize_comp_mode,
 # rather than failing at its definition site.
 from app.providers import _get_runtime, _ollama_headers, OLLAMA_BASE
 from app.env_flags import flag
+from az_core.env_num import env_float, env_int
 
 # ── Env constants, moved verbatim from main.py ───────────────────────────────
 #
@@ -35,49 +36,18 @@ from app.env_flags import flag
 # where nothing is listening; the public health words would follow a pass
 # later.
 DEFAULT_MODEL               = os.getenv("DEFAULT_MODEL", "qwen3:8b")
-def _env_num(name: str, default: str, cast):
-    """Parse a numeric env var, and FAIL LOUDLY BUT LEGIBLY if it is not one.
-
-    Deliberately still raises. The obvious "fix" for a bad value here is to warn
-    and fall back to the default, and that would be the silent-discard shape
-    this codebase has spent an entire review arc removing from every other write
-    path: the operator sets a value, the instance ignores it, and nothing says
-    so. A misconfigured deployment should refuse to boot.
-
-    What was actually wrong is the MESSAGE. `int(os.getenv(...))` raises a bare
-    ValueError from inside an import chain, so a typo in one .env line surfaced
-    as a traceback that never named the variable the operator had just edited.
-
-    Note for anyone extending this: roughly two dozen other numeric envs are
-    parsed the same bare way across alerting, jobs, jwt_auth, peers, providers,
-    rag_config and main. They have the same unhelpful failure and should adopt
-    this helper; that sweep is tracked on the roadmap rather than done here,
-    because a ten-module edit is not what belongs in a release-eve commit.
-
-    The message names the variable and what it takes and never the value it
-    could not use, and the parser's own error - which quotes the value - is
-    not chained beneath it: a value on the wrong line of an env file can be a
-    secret, and a boot log is not the place to quote one.
-    """
-    raw = os.getenv(name)
-    if raw is None or raw.strip() == "":
-        raw = default
-    try:
-        return cast(raw.strip())
-    except (TypeError, ValueError):
-        raise ValueError(
-            f"{name} is set to a value that is not a valid {cast.__name__}. "
-            f"Fix it in .env (the default is {default}) and restart."
-        ) from None
+# A numeric setting is read through az_core.env_num (env_int, env_float) since
+# az_core 1.5.0: this module's own parser for its seven (2026-09-21) moved
+# there, and every module's bare int(os.getenv(...)) with it (Stage 4).
 
 
 # Answer-mode judge: pinned CLOUD model (not the opportunistic local tier, not
 # the answer model under test) so the measurement instrument stays constant
 # across runs. Overridable at runtime via config key eval_judge_model.
 EVAL_JUDGE_MODEL_DEFAULT    = os.getenv("EVAL_JUDGE_MODEL", "claude-sonnet-4-6")
-MAX_CONTEXT_TOKENS          = _env_num("MAX_CONTEXT_TOKENS", "6000", int)
+MAX_CONTEXT_TOKENS          = env_int("MAX_CONTEXT_TOKENS", "6000")
 RAG_ONLY_MODE               = flag("RAG_ONLY_MODE")
-RAG_SIMILARITY_THRESHOLD    = _env_num("RAG_SIMILARITY_THRESHOLD", "0.40", float)
+RAG_SIMILARITY_THRESHOLD    = env_float("RAG_SIMILARITY_THRESHOLD", "0.40")
 PII_SCAN_MODE               = os.getenv("PII_SCAN_MODE", "off").lower()
 # Private by default. Guest (unauthenticated) access is OFF unless explicitly
 # opted in here AND enabled in admin config. Without this env var set, the
@@ -95,7 +65,7 @@ ALLOW_GUEST_MODE            = flag("ALLOW_GUEST_MODE")
 # SETUP_CLAIM_CODE carries.
 # Read by the chat handler (enforcement) and by /api/status (the positive
 # signal), so it is shared rather than either module's.
-DEMO_DAILY_GUEST_LIMIT      = _env_num("DEMO_DAILY_GUEST_LIMIT", "0", int)
+DEMO_DAILY_GUEST_LIMIT      = env_int("DEMO_DAILY_GUEST_LIMIT", "0")
 # Guest spend, the two gaps a 2026-08-28 review filed against this template
 # and the 2026-09-21 change closed:
 #   (a) per-request INPUT was unbounded - no cap on the prompt, on a history
@@ -109,9 +79,9 @@ DEMO_DAILY_GUEST_LIMIT      = _env_num("DEMO_DAILY_GUEST_LIMIT", "0", int)
 # count is exact, cheap and provider-independent (~4 characters per token).
 # The bound covers the prompt PLUS the conversation the client sends back,
 # because that is what reaches the provider. 0 disables a bound.
-CHAT_MAX_INPUT_CHARS        = _env_num("CHAT_MAX_INPUT_CHARS", "200000", int)
-GUEST_MAX_INPUT_CHARS       = _env_num("GUEST_MAX_INPUT_CHARS", "24000", int)
-CHAT_MAX_HISTORY_MESSAGES   = _env_num("CHAT_MAX_HISTORY_MESSAGES", "200", int)
+CHAT_MAX_INPUT_CHARS        = env_int("CHAT_MAX_INPUT_CHARS", "200000")
+GUEST_MAX_INPUT_CHARS       = env_int("GUEST_MAX_INPUT_CHARS", "24000")
+CHAT_MAX_HISTORY_MESSAGES   = env_int("CHAT_MAX_HISTORY_MESSAGES", "200")
 # The short strings a chat request carries BESIDE the conversation - which
 # session, which model, which lane. None is part of the conversation, so the
 # character bounds above do not count them, and each is written down or
@@ -126,7 +96,7 @@ CHAT_MAX_MODEL_CHARS        = 100
 # authentication. CHAT_MAX_INPUT_CHARS' 200,000 characters is under 800 KB
 # even as raw four-byte UTF-8, so 2 MB holds it more than twice over. The two
 # ingest doors carry MAX_UPLOAD_MB instead.
-MAX_JSON_BODY_BYTES         = _env_num("MAX_JSON_BODY_BYTES", str(2 * 1024 * 1024), int)
+MAX_JSON_BODY_BYTES         = env_int("MAX_JSON_BODY_BYTES", str(2 * 1024 * 1024))
 # The model every guest turn answers with. Blank = the instance's own
 # resolution chain (the chat_model pin, else default_model). The request's
 # model field is ignored for a guest either way.
@@ -162,9 +132,9 @@ def _peer_ids(raw: str | None) -> frozenset:
 #     0, which switches that bound off, these have no unbounded setting.
 # Signed-in callers are untouched by all four.
 GUEST_PEER_IDS              = _peer_ids(os.getenv("GUEST_PEER_IDS"))
-GUEST_PEER_MAX_LOOKUPS      = _env_num("GUEST_PEER_MAX_LOOKUPS", "20", int)
-GUEST_PEER_WINDOW           = _env_num("GUEST_PEER_WINDOW", "3600", int)   # seconds
-GUEST_PEER_DAILY_LIMIT      = _env_num("GUEST_PEER_DAILY_LIMIT", "200", int)
+GUEST_PEER_MAX_LOOKUPS      = env_int("GUEST_PEER_MAX_LOOKUPS", "20")
+GUEST_PEER_WINDOW           = env_int("GUEST_PEER_WINDOW", "3600")   # seconds
+GUEST_PEER_DAILY_LIMIT      = env_int("GUEST_PEER_DAILY_LIMIT", "200")
 # In-product help (2026-09-21): sync the help pages shipped in the image into
 # their reserved collection at boot, honour the chat route's help lane, and
 # tell the client to show the Help button. Off = none of the three.

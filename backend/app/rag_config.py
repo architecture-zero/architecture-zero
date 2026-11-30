@@ -13,6 +13,7 @@ generator can import it without pulling chromadb / fastembed / requests.
 import os
 import re
 from app.env_flags import flag
+from az_core.env_num import env_float, env_int
 
 
 def _env_set(name: str, default: str) -> set[str]:
@@ -38,31 +39,31 @@ EMBED_MODEL = os.getenv("EMBED_MODEL", "nomic-embed-text")
 # it because a persist only fires when a batch is applied. Applied at creation
 # only - 0.5.x cannot modify hnsw params on an existing collection; adopting
 # new values on an existing collection requires an export/drop/re-add rebuild.
-HNSW_SYNC_THRESHOLD = int(os.getenv("HNSW_SYNC_THRESHOLD", "50"))
-HNSW_BATCH_SIZE     = int(os.getenv("HNSW_BATCH_SIZE", "25"))
+HNSW_SYNC_THRESHOLD = env_int("HNSW_SYNC_THRESHOLD", "50")
+HNSW_BATCH_SIZE     = env_int("HNSW_BATCH_SIZE", "25")
 
 # --- Hybrid retrieval fusion (vector + BM25) ---
 # Final score = VECTOR_WEIGHT * norm_vector + BM25_WEIGHT * norm_bm25.
 # Semantic-led, lexical-corrected. The two SHOULD sum to 1.0.
-VECTOR_WEIGHT = float(os.getenv("VECTOR_WEIGHT", "0.7"))
-BM25_WEIGHT   = float(os.getenv("BM25_WEIGHT", "0.3"))
+VECTOR_WEIGHT = env_float("VECTOR_WEIGHT", "0.7")
+BM25_WEIGHT   = env_float("BM25_WEIGHT", "0.3")
 
 # BM25 tuning (Okapi BM25).
-BM25_K1 = float(os.getenv("BM25_K1", "1.5"))
-BM25_B  = float(os.getenv("BM25_B", "0.75"))
+BM25_K1 = env_float("BM25_K1", "1.5")
+BM25_B  = env_float("BM25_B", "0.75")
 
 # Full-corpus BM25 leg: top-M lexical candidates per collection, scored over
 # the WHOLE collection corpus and unioned with the vector candidates before
 # fusion/rerank. Rescues exact-identifier and vocabulary-mismatch chunks the
 # embedding never surfaces. 0 disables the leg.
-BM25_FETCH = int(os.getenv("BM25_FETCH", "20"))
+BM25_FETCH = env_int("BM25_FETCH", "20")
 
 # --- Cross-encoder reranker (retrieve wide -> rerank -> keep top_k) ---
 RERANK_ENABLED        = flag("RERANK_ENABLED")
 RERANK_MODEL          = os.getenv("RERANK_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2")
-RERANK_FETCH          = int(os.getenv("RERANK_FETCH", "60"))           # wide net before diversity+rerank
-RERANK_MAX_PER_SOURCE = int(os.getenv("RERANK_MAX_PER_SOURCE", "3"))   # candidate cap per source
-RERANK_TOP_K          = int(os.getenv("RERANK_TOP_K", "5"))            # kept after rerank
+RERANK_FETCH          = env_int("RERANK_FETCH", "60")           # wide net before diversity+rerank
+RERANK_MAX_PER_SOURCE = env_int("RERANK_MAX_PER_SOURCE", "3")   # candidate cap per source
+RERANK_TOP_K          = env_int("RERANK_TOP_K", "5")            # kept after rerank
 
 # --- Reranker provider seam ---
 # The benchmark arms and the per-instance production choice are the SAME
@@ -76,7 +77,7 @@ RERANK_TOP_K          = int(os.getenv("RERANK_TOP_K", "5"))            # kept af
 # defaults), same contract as rerank_enabled / rerank_model.
 RERANK_PROVIDER       = os.getenv("RERANK_PROVIDER", "local")          # local | remote-http | hosted-api
 RERANK_REMOTE_URL     = os.getenv("RERANK_REMOTE_URL", "")
-RERANK_REMOTE_TIMEOUT = float(os.getenv("RERANK_REMOTE_TIMEOUT", "15"))  # off-box scoring timeout (s)
+RERANK_REMOTE_TIMEOUT = env_float("RERANK_REMOTE_TIMEOUT", "15")  # off-box scoring timeout (s)
 RERANK_HOSTED_VENDOR  = os.getenv("RERANK_HOSTED_VENDOR", "cohere")    # cohere | voyage
 RERANK_HOSTED_MODEL   = os.getenv("RERANK_HOSTED_MODEL", "")           # blank = vendor default
 # HARD PRIVACY LATCH, host-set only (never a DB config key): hosted-api ships
@@ -96,8 +97,8 @@ RERANK_HOSTED_ALLOWED = flag("RERANK_HOSTED_ALLOWED")
 # max(FLOOR, 0.5 ** (age_days / HALF_LIFE_DAYS)). Gentle by design: it decides
 # WHICH dated entries reach the reranker, it never gates a chunk out entirely,
 # and it does not touch the similarity score used for the rag threshold.
-RECENCY_HALF_LIFE_DAYS = float(os.getenv("RECENCY_HALF_LIFE_DAYS", "180"))
-RECENCY_FLOOR          = float(os.getenv("RECENCY_FLOOR", "0.7"))
+RECENCY_HALF_LIFE_DAYS = env_float("RECENCY_HALF_LIFE_DAYS", "180")
+RECENCY_FLOOR          = env_float("RECENCY_FLOOR", "0.7")
 
 
 # --- Access-tier retrieval scoping ---

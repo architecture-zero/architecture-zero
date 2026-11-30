@@ -38,6 +38,7 @@ from app.runtime_config import (_config_or_default, _ollama_get, DEFAULT_MODEL,
                                 guest_chat_available,
                                 DEMO_DAILY_GUEST_LIMIT,
                                 ENCRYPTION_AT_REST_VERIFIED, _DATA_DIR)
+from az_core.env_num import env_float
 
 router = APIRouter()
 
@@ -211,7 +212,7 @@ def status():
 # fail LOUD).
 
 BACKUP_STATUS_DIR = os.getenv("BACKUP_STATUS_DIR", "/app/data")
-BACKUP_MAX_AGE_HOURS = float(os.getenv("BACKUP_MAX_AGE_HOURS", "30"))
+BACKUP_MAX_AGE_HOURS = env_float("BACKUP_MAX_AGE_HOURS", "30")
 
 
 def _backup_job_state(fname: str) -> dict:

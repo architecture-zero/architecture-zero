@@ -21,18 +21,19 @@ from jose import JWTError, jwt
 from app.permissions import effective_permissions, is_owner, STEP_UP_SCOPES
 from app.users import get_user_by_id, get_user_by_username
 from app.env_flags import flag
+from az_core.env_num import env_int
 
 # Password policy. Applies to NEW passwords only (validated at setup, user
 # creation, and password change - never at login), so tightening it can not
 # lock an existing account out.
-MIN_PASSWORD_LENGTH   = int(os.getenv("MIN_PASSWORD_LENGTH", "12"))
+MIN_PASSWORD_LENGTH   = env_int("MIN_PASSWORD_LENGTH", "12")
 REQUIRE_SPECIAL_CHARS = flag("REQUIRE_SPECIAL_CHARS")
 REQUIRE_UPPERCASE     = flag("REQUIRE_UPPERCASE")
 
 SECRET_KEY = os.getenv("JWT_SECRET_KEY", "change-me-before-deploying")
 ALGORITHM = "HS256"
-ACCESS_EXPIRE_MINUTES = int(os.getenv("JWT_ACCESS_EXPIRE_MINUTES", "30"))
-REFRESH_EXPIRE_DAYS = int(os.getenv("JWT_REFRESH_EXPIRE_DAYS", "7"))
+ACCESS_EXPIRE_MINUTES = env_int("JWT_ACCESS_EXPIRE_MINUTES", "30")
+REFRESH_EXPIRE_DAYS = env_int("JWT_REFRESH_EXPIRE_DAYS", "7")
 
 # auto_error=False: routes that allow anonymous access (e.g. a guest-gated
 # chat endpoint) resolve their user optionally; enforcing routes go through
@@ -46,8 +47,8 @@ oauth2_scheme = HTTPBearer(auto_error=False)
 # module when it is called) - because two lockout rules on one account is how
 # one of them ends up being the weaker one nobody remembers. Tests monkeypatch
 # routers/auth.py's binding for the login path.
-MAX_LOGIN_ATTEMPTS       = int(os.getenv("MAX_LOGIN_ATTEMPTS", "5"))
-LOCKOUT_DURATION_MINUTES = int(os.getenv("LOCKOUT_DURATION_MINUTES", "15"))
+MAX_LOGIN_ATTEMPTS       = env_int("MAX_LOGIN_ATTEMPTS", "5")
+LOCKOUT_DURATION_MINUTES = env_int("LOCKOUT_DURATION_MINUTES", "15")
 
 # -- Unusable passwords (the sentinel, ported from upstream 2026-09-09) -------
 # Upstream's SSO-provisioned accounts have no password anyone knows; they used

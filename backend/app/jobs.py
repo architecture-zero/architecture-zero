@@ -51,19 +51,19 @@ says why. The document is not lost: re-upload re-queues it, and content-addresse
 ids mean the chunks that did land are skipped rather than re-embedded.
 """
 import hashlib
-import os
 import re
 import threading
 import uuid
 from datetime import datetime, timezone
 from app.env_flags import flag
+from az_core.env_num import env_int
 
 ENABLE_ASYNC_JOBS = flag("ENABLE_ASYNC_JOBS")
 # Pending documents held in memory at once, each up to the upload handler's
 # MAX_UPLOAD_MB of extracted text. Past this, dispatch refuses and the caller
 # ingests synchronously or retries - a queue that accepts everything is just a
 # slower way to run out of memory.
-ASYNC_JOB_MAX_QUEUED = int(os.getenv("ASYNC_JOB_MAX_QUEUED", "20"))
+ASYNC_JOB_MAX_QUEUED = env_int("ASYNC_JOB_MAX_QUEUED", "20")
 
 _POOL = None
 _POOL_GUARD = threading.Lock()

@@ -3,6 +3,7 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+from az_core.env_num import env_float, env_int
 
 
 class _JsonFormatter(logging.Formatter):
@@ -43,8 +44,8 @@ def get_logger(name: str = "az") -> logging.Logger:
         log_dir.mkdir(parents=True, exist_ok=True)
         fh = RotatingFileHandler(
             log_dir / "app.log", encoding="utf-8",
-            maxBytes=int(float(os.getenv("LOG_MAX_MB", "10")) * 1024 * 1024),
-            backupCount=int(os.getenv("LOG_BACKUPS", "5")))
+            maxBytes=int(env_float("LOG_MAX_MB", "10") * 1024 * 1024),
+            backupCount=env_int("LOG_BACKUPS", "5"))
         fh.setFormatter(fmt)
         logger.addHandler(fh)
     except OSError:

@@ -11,11 +11,12 @@ from fastapi import HTTPException, Request
 from app import state_store
 from app.env_flags import flag
 from az_core.totp import matched_step as _matched_step
+from az_core.env_num import env_int
 
 # ── Rate limiting ─────────────────────────────────────────────────────────────
 ENABLE_RATE_LIMIT    = flag("ENABLE_RATE_LIMIT")
-RATE_LIMIT_REQUESTS  = int(os.getenv("RATE_LIMIT_REQUESTS", "20"))
-RATE_LIMIT_WINDOW    = int(os.getenv("RATE_LIMIT_WINDOW",   "60"))   # seconds
+RATE_LIMIT_REQUESTS  = env_int("RATE_LIMIT_REQUESTS", "20")
+RATE_LIMIT_WINDOW    = env_int("RATE_LIMIT_WINDOW", "60")   # seconds
 
 # The no-Redis path used to be a dict in this process: every address that ever
 # hit the instance kept an entry (bounded later by an amortized sweep), and a
@@ -100,8 +101,8 @@ def check_rate_limit(client_ip: str) -> None:
 # Until 2026-08-27, check_rate_limit was wired to exactly ONE route in this
 # application (/api/chat). POST /api/auth/setup - unauthenticated, and the
 # endpoint that hands out ownership of the instance - had no throttle at all.
-SETUP_MAX_ATTEMPTS = int(os.getenv("SETUP_MAX_ATTEMPTS", "5"))
-SETUP_WINDOW       = int(os.getenv("SETUP_WINDOW",       "900"))  # seconds
+SETUP_MAX_ATTEMPTS = env_int("SETUP_MAX_ATTEMPTS", "5")
+SETUP_WINDOW       = env_int("SETUP_WINDOW", "900")  # seconds
 
 
 # -- Per-IP auth throttle (fleet port 2026-09-10, from the reference surface) ----------------
@@ -134,9 +135,9 @@ SETUP_WINDOW       = int(os.getenv("SETUP_WINDOW",       "900"))  # seconds
 # below). Both windows live in the database since 2026-09-11 (app/state_store.py):
 # restart-proof, shared by every worker on this node, expiring with the window
 # they bound - the in-process dicts they replaced forgot every count on a redeploy.
-AUTH_MAX_ATTEMPTS    = int(os.getenv("AUTH_MAX_ATTEMPTS",    "10"))
-REFRESH_MAX_ATTEMPTS = int(os.getenv("REFRESH_MAX_ATTEMPTS", "60"))
-AUTH_WINDOW          = int(os.getenv("AUTH_WINDOW",          "300"))  # seconds
+AUTH_MAX_ATTEMPTS    = env_int("AUTH_MAX_ATTEMPTS", "10")
+REFRESH_MAX_ATTEMPTS = env_int("REFRESH_MAX_ATTEMPTS", "60")
+AUTH_WINDOW          = env_int("AUTH_WINDOW", "300")  # seconds
 
 def check_auth_rate_limit(client_ip: str, scope: str = "login") -> None:
     """Bound anonymous auth attempts per IP. Always on. Raises 429 at the cap.
@@ -293,8 +294,8 @@ def burn_setup_claim_code() -> None:
 # auth stores" finding). The store survives restarts and is shared by every
 # worker on this node; a second NODE still needs Redis, and the per-ACCOUNT
 # lock (also the DB) holds either way.
-MFA_MAX_ATTEMPTS  = int(os.getenv("MFA_MAX_ATTEMPTS",  "5"))
-MFA_CHALLENGE_TTL = int(os.getenv("MFA_CHALLENGE_TTL", "300"))  # matches the token's exp
+MFA_MAX_ATTEMPTS  = env_int("MFA_MAX_ATTEMPTS", "5")
+MFA_CHALLENGE_TTL = env_int("MFA_CHALLENGE_TTL", "300")  # matches the token's exp
 
 def _mfa_key(jti: str) -> str:
     return f"mfa:{jti}"
@@ -360,12 +361,12 @@ def burn_mfa_challenge(jti: str) -> None:
 # fixed window from the first attempt (the expiry is set when the row is
 # created and kept after), so the cap is TOTP_MAX_FAILURES per window - the
 # same five per fifteen minutes the account lock allows a password guesser.
-TOTP_MAX_FAILURES   = int(os.getenv("TOTP_MAX_FAILURES",   "5"))
-TOTP_FAILURE_WINDOW = int(os.getenv("TOTP_FAILURE_WINDOW", "900"))  # seconds
+TOTP_MAX_FAILURES   = env_int("TOTP_MAX_FAILURES", "5")
+TOTP_FAILURE_WINDOW = env_int("TOTP_FAILURE_WINDOW", "900")  # seconds
 # How long a seed that setup staged may still be confirmed. Before this a
 # pending seed waited forever, and the confirm was a door that takes a session
 # alone (2026-10-02, the same defensive read).
-MFA_PENDING_TTL     = int(os.getenv("MFA_PENDING_TTL",     "1800"))  # seconds
+MFA_PENDING_TTL     = env_int("MFA_PENDING_TTL", "1800")  # seconds
 
 
 def _totp_key(user_id: int) -> str:

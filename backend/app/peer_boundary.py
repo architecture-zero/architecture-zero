@@ -16,14 +16,14 @@ Since 2026-10-02 the lane's last step is the RANK (`select`): the instance's
 own cross-encoder keeps its top_k across every peer's pieces together, where
 before every piece over the threshold reached the prompt.
 """
-import os
 import re
 import unicodedata
+from az_core.env_num import env_int
 
 # PIECE_MAX_CHARS: the longest piece text kept. A peer's pieces are chunks of
 # its corpus, a few hundred to a few thousand characters; a piece past this is
 # not a piece. 0 switches the bound off.
-PIECE_MAX_CHARS = int(os.getenv("PEER_PIECE_MAX_CHARS", "4000"))
+PIECE_MAX_CHARS = env_int("PEER_PIECE_MAX_CHARS", "4000")
 # SOURCE_NAME_MAX: a piece's name reaches the prompt in its label, the reader
 # in the citation and the log in every event, and nothing bounded it.
 SOURCE_NAME_MAX = 512

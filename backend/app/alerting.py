@@ -6,17 +6,18 @@ from email.message import EmailMessage
 
 import requests as _req
 from app.logger import log, log_error
+from az_core.env_num import env_int
 
 _WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL", "")
 _EMAIL_TO    = os.getenv("ALERT_EMAIL", "")
 _SMTP_HOST   = os.getenv("ALERT_SMTP_HOST", "")
-_SMTP_PORT   = int(os.getenv("ALERT_SMTP_PORT", "587"))
+_SMTP_PORT   = env_int("ALERT_SMTP_PORT", "587")
 _SMTP_USER   = os.getenv("ALERT_SMTP_USER", "")
 _SMTP_PASS   = os.getenv("ALERT_SMTP_PASS", "")
 _EMAIL_FROM  = os.getenv("ALERT_FROM_EMAIL", "") or _SMTP_USER
 
-DISK_ALERT_THRESHOLD_PCT = int(os.getenv("DISK_ALERT_THRESHOLD_PCT", "85"))
-_COOLDOWN                = int(os.getenv("ALERT_COOLDOWN_SECONDS", "3600"))
+DISK_ALERT_THRESHOLD_PCT = env_int("DISK_ALERT_THRESHOLD_PCT", "85")
+_COOLDOWN                = env_int("ALERT_COOLDOWN_SECONDS", "3600")
 
 _last: dict[str, float] = {}
 _lock = threading.Lock()

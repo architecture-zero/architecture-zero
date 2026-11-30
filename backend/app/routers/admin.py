@@ -35,6 +35,7 @@ from app.runtime_config import (_config_or_default, _ollama_get, DEFAULT_MODEL,
                                 EVAL_JUDGE_MODEL_DEFAULT, MAX_CONTEXT_TOKENS,
                                 ENCRYPTION_AT_REST_VERIFIED, _DATA_DIR)
 from az_core.clock import utcnow
+from az_core.env_num import env_int
 
 router = APIRouter()
 
@@ -439,7 +440,7 @@ def admin_get_models(current_user: dict = Depends(require_permission("manage_sys
 # -- Admin backup -------------------------------------------------------------
 
 _BACKUP_DIR           = os.path.join(_DATA_DIR, "backups")
-_BACKUP_RETENTION_DAYS = int(os.getenv("BACKUP_RETENTION_DAYS", "30"))
+_BACKUP_RETENTION_DAYS = env_int("BACKUP_RETENTION_DAYS", "30")
 
 
 @router.get("/api/admin/backup/status")

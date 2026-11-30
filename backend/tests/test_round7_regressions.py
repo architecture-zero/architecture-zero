@@ -376,7 +376,7 @@ def test_bad_numeric_env_refuses_to_boot_and_says_which(monkeypatch):
     ABSENT here, from the message and from the chain beneath it (the parser's
     own error quotes what it was given).
     tests/test_env_flags_before_any_write.py asks the same of a whole start."""
-    from app.runtime_config import _env_num
+    from az_core.env_num import env_num as _env_num   # runtime_config's own until az_core 1.5.0
 
     monkeypatch.setenv("RAG_SIMILARITY_THRESHOLD", "high")
     with pytest.raises(ValueError) as exc:
@@ -389,7 +389,7 @@ def test_bad_numeric_env_refuses_to_boot_and_says_which(monkeypatch):
 
 
 def test_good_numeric_env_still_parses(monkeypatch):
-    from app.runtime_config import _env_num
+    from az_core.env_num import env_num as _env_num   # runtime_config's own until az_core 1.5.0
     monkeypatch.setenv("MAX_CONTEXT_TOKENS", " 1234 ")
     assert _env_num("MAX_CONTEXT_TOKENS", "6000", int) == 1234
     monkeypatch.delenv("MAX_CONTEXT_TOKENS")

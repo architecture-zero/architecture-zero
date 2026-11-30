@@ -33,16 +33,14 @@ modules and their graduation policy live in [MODULES.md](MODULES.md).
   token becomes one single-flight refresh (a Web Lock across tabs) and one
   replay, with its own tests; a refused refresh returns the original 401 so
   the "session expired" banner still means a session was really lost.
-- **One numeric-env parser** - a bad number in `.env` should refuse to boot
-  (falling back to a default is the silent-discard shape this codebase has
-  spent its review history removing), and it should say which variable, what
-  value and what the default is. `runtime_config._env_num` does that for the
-  seven it owns (the four request bounds joined it 2026-09-21). Dozens more -
-  about fifty, counted 2026-09-30 - are parsed with a bare `int(os.getenv(...))`
-  or `float(os.getenv(...))` across most backend modules and the routers, and
-  they still fail as an unattributed `ValueError` from inside an import chain.
-  Mechanical, but an edit that wide wants its own change rather than riding a
-  release.
+- ~~**One numeric-env parser**~~ - SHIPPED 2026-11-30 (`az_core.env_num`,
+  az_core 1.5.0): every numeric setting under `backend/app` reads through
+  `env_int` / `env_float`, 56 bare parses and `runtime_config`'s own parser
+  among them. A bad number still refuses to boot, now naming the variable and
+  its default and never the value (a value on the wrong line of an env file
+  can be a secret, and Python's own error quoted it into the boot log); a
+  blank one takes the default. `tests/test_env_numbers_named.py` fails on a
+  new bare parse.
 - **Question-set fingerprinting for evaluation banding** - the trust panel
   bands runs sharing a writer, a corpus fingerprint, a judge-instrument era,
   a run setup (`app/run_setup.py`) and an exam SHAPE, where shape is `n_rest`: a count of non-honesty rows.

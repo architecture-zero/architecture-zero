@@ -2,6 +2,7 @@ import os
 from contextlib import contextmanager
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
+from az_core.env_num import env_int
 
 DATABASE_URL = os.getenv("DATABASE_URL") or "sqlite:///{}".format(
     os.getenv("HISTORY_DB_PATH", "/app/data/history.db")
@@ -279,8 +280,8 @@ def _encrypt_mfa_seeds_sweep() -> int:
 # PRE_UPDATE_COPY_KEEP_DAYS is deleted at boot, the boot names each copy it
 # still holds and until when, and no backup carries the directory.
 PRE_UPDATE_COPY_DIR = os.getenv("PRE_UPDATE_COPY_DIR", "")   # default: <db dir>/pre-update
-PRE_UPDATE_COPIES_KEPT = int(os.getenv("PRE_UPDATE_COPIES_KEPT", "3"))
-PRE_UPDATE_COPY_KEEP_DAYS = int(os.getenv("PRE_UPDATE_COPY_KEEP_DAYS", "14"))
+PRE_UPDATE_COPIES_KEPT = env_int("PRE_UPDATE_COPIES_KEPT", "3")
+PRE_UPDATE_COPY_KEEP_DAYS = env_int("PRE_UPDATE_COPY_KEEP_DAYS", "14")
 _one_way_allowed: bool | None = None
 
 

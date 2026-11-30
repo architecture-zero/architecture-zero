@@ -18,6 +18,7 @@ from app.rag_config import (
     HNSW_SYNC_THRESHOLD, HNSW_BATCH_SIZE, RERANK_FETCH,
     derive_trust, department_key,
 )
+from az_core.env_num import env_int
 
 log = logging.getLogger("database")
 
@@ -818,7 +819,7 @@ def _drop_held_rows(col, ids: list[str]) -> None:
 # can push hundreds of chunks through what would otherwise be one embed round
 # trip + one upsert PER CHUNK. 64 keeps the /api/embed payload comfortably
 # small.
-EMBED_BATCH_SIZE = int(os.getenv("EMBED_BATCH_SIZE", "64"))
+EMBED_BATCH_SIZE = env_int("EMBED_BATCH_SIZE", "64")
 
 
 def _embed_batch(texts: list[str]) -> list[list[float]]:

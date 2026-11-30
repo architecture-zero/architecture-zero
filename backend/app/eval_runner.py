@@ -33,6 +33,7 @@ from app.runtime_config import (_config_or_default, RAG_ONLY_MODE,
                                 _NO_WEB_NOTICE, _TOOL_RESULTS_DATA_RULE,
                                 data_rules_tool_results_on)
 from az_core.clock import utcnow
+from az_core.env_num import env_float
 
 EVAL_SEED_PATH         = os.getenv("EVAL_SEED_PATH", "")
 
@@ -414,7 +415,7 @@ _eval_runs_lock = threading.Lock()
 # it embeds + reranks back-to-back, and an unthrottled run can freeze a
 # no-headroom shared box. A pause lets everything else breathe; run duration
 # is irrelevant here.
-EVAL_QUESTION_PAUSE_SECONDS = float(os.getenv("EVAL_QUESTION_PAUSE_SECONDS", "2.0"))
+EVAL_QUESTION_PAUSE_SECONDS = env_float("EVAL_QUESTION_PAUSE_SECONDS", "2.0")
 def _peer_pieces(query: str, as_level) -> list[dict]:
     """The chat's federation lane, for a run asked with use_peers: every enabled
     peer asked `query` (the chat's peer query, routing.peer_lane_query, which

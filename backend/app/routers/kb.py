@@ -48,13 +48,14 @@ from app.metrics import increment
 from az_core.pii import scan_pii, redact_pii
 from app.runtime_config import PII_SCAN_MODE
 from az_core.clock import utcnow
+from az_core.env_num import env_int
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 
-MAX_UPLOAD_MB                = int(os.getenv("MAX_UPLOAD_MB", "50"))
+MAX_UPLOAD_MB                = env_int("MAX_UPLOAD_MB", "50")
 # What the upload answers for a file of a handled type whose text could not
 # be read (2026-10-31); the parser's words go to the log only.
 EXTRACT_FAILED_DETAIL = ("Failed to extract text from this file. "

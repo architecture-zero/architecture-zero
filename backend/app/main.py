@@ -23,7 +23,6 @@ routers and the shared modules; nothing under app/ imports main.
 from app.env_flags import check_all as _check_on_off_settings
 _check_on_off_settings()
 
-import os
 import logging
 import asyncio
 import inspect
@@ -54,10 +53,11 @@ from app.eval_runner import sync_eval_questions_from_seed
 from app import runtime_config
 from app.runtime_config import _all_origins, _allow_all, ENABLE_AUDIT_LOG, MAX_JSON_BODY_BYTES
 from app.env_flags import flag, states as on_off_states
+from az_core.env_num import env_int
 
 logger = logging.getLogger(__name__)
 
-AUDIT_RETENTION_DAYS         = int(os.getenv("AUDIT_RETENTION_DAYS", "365"))
+AUDIT_RETENTION_DAYS         = env_int("AUDIT_RETENTION_DAYS", "365")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -171,8 +171,8 @@ app.add_middleware(
     default_limit=MAX_JSON_BODY_BYTES,
     per_path={
         # the file plus its multipart envelope; the handler bounds the FILE
-        "/api/ingest/upload": (int(os.getenv("MAX_UPLOAD_MB", "50")) + 1) * 1024 * 1024,
-        "/api/ingest": int(os.getenv("MAX_UPLOAD_MB", "50")) * 1024 * 1024,   # the JSON text-ingest door
+        "/api/ingest/upload": (env_int("MAX_UPLOAD_MB", "50") + 1) * 1024 * 1024,
+        "/api/ingest": env_int("MAX_UPLOAD_MB", "50") * 1024 * 1024,   # the JSON text-ingest door
         # the peer door: a narrower figure (PEER_DOOR_BODY_BYTES above)
         "/api/query-kb": PEER_DOOR_BODY_BYTES,
     },
@@ -495,7 +495,7 @@ async def startup_tasks():
             # Guest retention floor: age out anonymous sessions (0 disables).
             # Guest rows are already content-only; aging them out makes "no
             # user tracking" also mean "no content hoarding".
-            days = int(os.getenv("GUEST_RETENTION_DAYS", "30"))
+            days = env_int("GUEST_RETENTION_DAYS", "30")
             if days > 0:
                 from app.history import purge_anonymous_sessions
                 purged = await asyncio.get_running_loop().run_in_executor(

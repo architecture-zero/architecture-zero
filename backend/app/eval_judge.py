@@ -32,10 +32,10 @@ prompt changes.
 """
 import datetime
 import json
-import os
 import re
 
 from app.providers import stream_chat
+from az_core.env_num import env_int
 
 # Env-overridable (default 768): a verdict is tiny, but judge models that
 # spend output tokens on internal reasoning can truncate mid-JSON at the
@@ -45,7 +45,7 @@ from app.providers import stream_chat
 # and at 768 a 132-row pass logged 32 to 45 verdicts cut mid-rationale, two of
 # them on a one-row cohort - unscored rows. The salvage in _parse_verdict reads
 # a cut verdict's bool; the room keeps the rationale. A host pin wins over this.
-JUDGE_MAX_TOKENS = int(os.getenv("JUDGE_MAX_TOKENS", "4096"))
+JUDGE_MAX_TOKENS = env_int("JUDGE_MAX_TOKENS", "4096")
 
 _JUDGE_SYSTEM = (
     "You are a strict, consistent evaluation judge for a personal AI assistant's "

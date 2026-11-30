@@ -17,12 +17,13 @@ import requests as _req
 from app.config import get_config, set_config
 from app.env_flags import flag
 from app.routing import _clip_for_a_peer
+from az_core.env_num import env_int
 
 log = logging.getLogger(__name__)
 
 _PEER_API_KEY       = os.getenv("PEER_API_KEY", "")
-_CB_THRESHOLD       = int(os.getenv("PEER_CIRCUIT_BREAKER_THRESHOLD", "3"))
-_CB_BACKOFF_SECONDS = int(os.getenv("PEER_CIRCUIT_BREAKER_BACKOFF", "300"))
+_CB_THRESHOLD       = env_int("PEER_CIRCUIT_BREAKER_THRESHOLD", "3")
+_CB_BACKOFF_SECONDS = env_int("PEER_CIRCUIT_BREAKER_BACKOFF", "300")
 
 # The most a peer's answer may weigh, in bytes, and it is read no further
 # (since 2026-09-30). Until then a response was read whole into memory with no
@@ -30,7 +31,7 @@ _CB_BACKOFF_SECONDS = int(os.getenv("PEER_CIRCUIT_BREAKER_BACKOFF", "300"))
 # is per socket read, not for the whole answer - so a registered peer could
 # hand this instance a body of any size, slowly. Eight pieces come to about
 # 12 KB; a megabyte is a ceiling, not a figure to tune toward. 0 switches it off.
-PEER_MAX_RESPONSE_BYTES = int(os.getenv("PEER_MAX_RESPONSE_BYTES", str(1024 * 1024)))
+PEER_MAX_RESPONSE_BYTES = env_int("PEER_MAX_RESPONSE_BYTES", str(1024 * 1024))
 
 # The most of a question a peer is asked, and the most of one a peer reads
 # (2026-11-16): PEER_QUERY_MAX_BYTES of its UTF-8, the head kept, cut back to a
