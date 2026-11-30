@@ -18,10 +18,11 @@ from az_core import host_contract
 SRC = pathlib.Path(az_core.__file__).resolve().parent
 PYPROJECT = SRC.parents[1] / "pyproject.toml"
 OWN = {"__init__.py", "host_contract.py"}
-# The two modules that serve a repository's files and its CI, not a running
-# backend (az_core 1.1.0, 2026-11-29): they import nothing from a host, and
-# the tests below hold them to that.
-TOOLS = {"advisory_floors.py", "scanned_images.py"}
+# The modules that import nothing from a host, and the tests below hold them
+# to that: the two that serve a repository's files and its CI, not a running
+# backend (az_core 1.1.0, 2026-11-29), and the clock every backend reads its
+# stored timestamps from (1.3.0, 2026-11-30).
+TOOLS = {"advisory_floors.py", "scanned_images.py", "clock.py"}
 
 
 def _modules():
