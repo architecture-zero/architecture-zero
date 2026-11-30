@@ -722,7 +722,14 @@ takes both. Copy archives off the machine.
     mkdir backend/data
     sudo tar -xzf "$aside"/backups/az_backup_<timestamp>.tar.gz -C backend/data
     printf '{"restored_at": "%s", "archive": "%s"}\n' "$(date -u +%FT%TZ)" "az_backup_<timestamp>.tar.gz" | sudo tee backend/data/restored.json >/dev/null
+    sudo chown -R "$(stat -c '%u:%g' "$aside")" backend/data
     docker compose up -d
+
+**Hand the restored folder back before the restart** (the `chown` line). The
+unpack ran as root, and the backend runs as a user of its own: it could not
+write a database root owns, and would stop at its first write. The folder you
+set aside belongs to that user (the upgrade's hand-over, above), so its owner
+is the one to give everything back to.
 
 **Write the restore flag before the restart** (the `printf` line). The
 database in the archive carries its sessions as they were when the archive

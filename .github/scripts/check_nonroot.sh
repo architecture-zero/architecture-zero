@@ -84,7 +84,11 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 fuid=$(docker exec nr-frontend id -u)
-[ "$fuid" != "0" ] && pass "the frontend runs as uid $fuid" || fail "the frontend runs as root"
+case "$fuid" in
+  ""|*[!0-9]*) fail "could not read the frontend's uid ($fuid)";;
+  0) fail "the frontend runs as root";;
+  *) pass "the frontend runs as uid $fuid";;
+esac
 [ -n "$served" ] && pass "the frontend serves / (200)" || { fail "the frontend never served /"; docker logs --tail 20 nr-frontend 2>&1; }
 docker logs nr-frontend 2>&1 | grep -q "\[inject-env\] applied" && pass "the start script rewrote the built files" || fail "the start script did not run"
 left=$(docker exec nr-frontend sh -c 'grep -rl "__RT_VITE_INSTANCE_NAME__" /usr/share/nginx/html | wc -l')
