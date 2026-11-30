@@ -168,3 +168,13 @@ modules and their graduation policy live in [MODULES.md](MODULES.md).
   `backend/scripts/`, and a workflow elsewhere names them at one commit with
   the core-scripts action (pinned by full sha). `pull_bases.sh` takes the
   checkout to read as an argument; with none it reads this repository.
+- ~~**The extractor, released as one image**~~ - SHIPPED 2026-11-29 (az-core
+  1.2.0): a tag also publishes `extractor/` as `ghcr.io/architecture-zero/az-extractor`,
+  pushed only after the extractor's suite passes, a box from the image holds
+  every lock the compose file sets and reads files through its socket, and a
+  scan finds no fixable HIGH or CRITICAL; the release's notes name the image
+  by digest beside the wheel's hash and the scripts' commit. A deployment can
+  run the image by its digest (`docs/runbook.md`, the extractor service);
+  this compose file still builds the box from its source.
+  `backend/scripts/check_extractor.sh` is the check a deployment runs: the
+  locks, then its own client read through the box.
