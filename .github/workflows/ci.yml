@@ -275,9 +275,10 @@ jobs:
           python-version: "3.11"
       - name: The package's tests
         run: |
-          # PyYAML: scanned_images reads compose files with it (the version
-          # the backend image carries); nothing else in the package needs it.
-          pip install pytest==9.1.1 pyyaml==6.0.3
+          # PyYAML: scanned_images reads compose files with it; pyotp: totp
+          # checks a code with it (each the version the backend image
+          # carries); nothing else in the package needs either.
+          pip install pytest==9.1.1 pyyaml==6.0.3 pyotp==2.9.0
           pip install --no-deps -e packages/az-core
           python -m pytest packages/az-core/tests -q
       - name: The wheel builds and holds every module

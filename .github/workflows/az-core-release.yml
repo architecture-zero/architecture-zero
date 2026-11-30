@@ -47,7 +47,7 @@ jobs:
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/az-extractor" >> "$GITHUB_ENV"
       - name: The package's tests
         run: |
-          pip install pytest==9.1.1 pyyaml==6.0.3   # pyyaml: scanned_images' tests (ci.yml says why)
+          pip install pytest==9.1.1 pyyaml==6.0.3 pyotp==2.9.0   # scanned_images' and totp's tests (ci.yml says why)
           pip install --no-deps -e packages/az-core
           python -m pytest packages/az-core/tests -q
       # The extractor's own suite, on Linux, where its limits (rlimits) and

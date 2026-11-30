@@ -20,9 +20,10 @@ PYPROJECT = SRC.parents[1] / "pyproject.toml"
 OWN = {"__init__.py", "host_contract.py"}
 # The modules that import nothing from a host, and the tests below hold them
 # to that: the two that serve a repository's files and its CI, not a running
-# backend (az_core 1.1.0, 2026-11-29), and the clock every backend reads its
-# stored timestamps from (1.3.0, 2026-11-30).
-TOOLS = {"advisory_floors.py", "scanned_images.py", "clock.py"}
+# backend (az_core 1.1.0, 2026-11-29), the clock every backend reads its
+# stored timestamps from (1.3.0, 2026-11-30), and the authenticator code's
+# step check with the clock it reads (1.4.0, 2026-11-30).
+TOOLS = {"advisory_floors.py", "scanned_images.py", "clock.py", "totp.py"}
 
 
 def _modules():

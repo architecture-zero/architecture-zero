@@ -26,6 +26,8 @@ Two more serve a repository's files and its CI rather than a running backend
 
 One more, since 1.3.0, also free of any host: `clock.utcnow()`, the value the deprecated `datetime.utcnow()` returned (naive UTC, the shape every stored timestamp holds), from the call that is not deprecated. A backend calls it wherever it stamped a stored time.
 
+And since 1.4.0: `totp.matched_step(seed, code)`, the one check of an authenticator code's time step (the step before, the current one or the next, or None), which every door asks through the backend's `security.totp_code_refusal`; and `totp.now()`, the one clock it reads, which a test pins so the code it makes and the check that reads it share one moment. pyotp is the backend's.
+
 The deploy scripts every backend runs on its build host (`wait_backend_healthy.sh`,
 `pull_bases.sh`, and since 1.2.0 `check_extractor.sh`) are not in the package:
 they are the core's `backend/scripts/`, which the core-scripts action
