@@ -8,7 +8,7 @@ including one with no meta row yet; deleting a conversation deletes its name,
 which the chat route derives from its first prompt, with its messages; and the
 guest purge ages the names out with the messages they belong to.
 """
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import app.history as h
 from app.db import get_session

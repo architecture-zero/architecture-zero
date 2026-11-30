@@ -1,4 +1,4 @@
-from datetime import datetime, date, timedelta
+from datetime import date, timedelta
 from sqlalchemy import text
 from app.db import get_session
 from app.models import Message

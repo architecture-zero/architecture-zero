@@ -4,7 +4,6 @@ Factored out of main.py so any ingestion module - including one that cannot
 import main without a cycle (a connector sync) - writes review rows through
 the SAME code path as /api/ingest and /api/ingest/upload.
 """
-import datetime as _dt
 import json
 
 from app.corpus_scan import finding_types

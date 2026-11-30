@@ -16,7 +16,6 @@ routes.
 import os
 import json
 import uuid as _uuid
-import datetime as _dt
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel

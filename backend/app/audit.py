@@ -3,7 +3,7 @@ import hashlib
 import io
 import json
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from app.db import get_session
 from app.models import AuditLog
