@@ -12,6 +12,7 @@ from app.db import get_session
 from app.logger import log
 from app.metrics import increment
 from app.models import QuarantinedDoc
+from az_core.clock import utcnow
 
 
 def write_quarantine_row(source: str, department: str | None, trust: str,
@@ -22,7 +23,7 @@ def write_quarantine_row(source: str, department: str | None, trust: str,
         row = QuarantinedDoc(
             source=source, department=department or "general", trust_tier=trust,
             text=text, findings=json.dumps(findings), status="held",
-            created_at=_dt.datetime.utcnow().isoformat())
+            created_at=utcnow().isoformat())
         db.add(row)
         db.flush()
         qid = row.id
@@ -54,7 +55,7 @@ def resolve_moot_holds(source: str, department: str | None = None) -> int:
     put the OLD text back over the new one (release is add-then-prune over the
     same source)."""
     from sqlalchemy import select
-    now = _dt.datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     stmt = select(QuarantinedDoc).where(QuarantinedDoc.source == source,
                                         QuarantinedDoc.status == "held")
     if department is not None:

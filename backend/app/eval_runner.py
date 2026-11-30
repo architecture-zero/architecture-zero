@@ -33,6 +33,7 @@ from app.runtime_config import (_config_or_default, RAG_ONLY_MODE,
                                 _GROUNDING_RULES, _CONTEXT_DATA_RULES,
                                 _NO_WEB_NOTICE, _TOOL_RESULTS_DATA_RULE,
                                 data_rules_tool_results_on)
+from az_core.clock import utcnow
 
 EVAL_SEED_PATH         = os.getenv("EVAL_SEED_PATH", "")
 
@@ -78,7 +79,7 @@ def sync_eval_questions_from_seed() -> dict:
         rows = db.query(EvalQuestion).all()
         by_text = {r.question.strip(): r for r in rows}
         seen: set[str] = set()
-        now = _dt.datetime.utcnow().isoformat()
+        now = utcnow().isoformat()
         for i, q in enumerate(raw):
             # A row that is not an object, or whose question is not text with
             # something in it, is refused and named - never skipped in

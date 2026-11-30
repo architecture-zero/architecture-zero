@@ -34,6 +34,7 @@ from app.logger import log, log_error
 from app.runtime_config import (_config_or_default, _ollama_get, DEFAULT_MODEL,
                                 EVAL_JUDGE_MODEL_DEFAULT, MAX_CONTEXT_TOKENS,
                                 ENCRYPTION_AT_REST_VERIFIED, _DATA_DIR)
+from az_core.clock import utcnow
 
 router = APIRouter()
 
@@ -117,7 +118,7 @@ def overview_metrics(current_user: dict = Depends(require_permission("manage_sys
             "total_chunks": sum(a["chunks"] for a in departments),
         },
         "usage": usage_metrics(days=7),
-        "generated_at": _dt.datetime.utcnow().isoformat(),
+        "generated_at": utcnow().isoformat(),
     }
 
 

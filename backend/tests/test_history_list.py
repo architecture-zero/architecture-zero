@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 import app.history as h
 from app.db import get_session
 from app.models import Message
+from az_core.clock import utcnow
 
 
 def _msg(session: str, user_id: int | None, ts: str, role: str = "user", content: str = "x"):
@@ -93,8 +94,8 @@ def test_deleting_a_conversation_deletes_its_name(client, admin_headers):
 
 
 def test_the_guest_purge_ages_out_the_names_with_the_messages(client):
-    old = (datetime.utcnow() - timedelta(days=40)).isoformat()
-    fresh = datetime.utcnow().isoformat()
+    old = (utcnow() - timedelta(days=40)).isoformat()
+    fresh = utcnow().isoformat()
     _msg("hist-guest-old", None, old)
     h.upsert_session_meta("hist-guest-old", name="a guest's first prompt", user_id=None)
     _msg("hist-guest-fresh", None, fresh)

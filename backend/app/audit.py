@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 from app.db import get_session
 from app.models import AuditLog
+from az_core.clock import utcnow
 
 
 def log_audit_entry(
@@ -59,7 +60,7 @@ def log_audit_entry(
             user_id=user_id,
             username=username or "anonymous",
             session_id=session_id,
-            timestamp=datetime.utcnow().isoformat(),
+            timestamp=utcnow().isoformat(),
             prompt_hash=hashlib.sha256(prompt.encode()).hexdigest(),
             prompt_preview=prompt[:200],
             response_length=response_length,
@@ -120,7 +121,7 @@ def latency_summary(durations: list[int]) -> dict:
 def usage_metrics(days: int = 7) -> dict:
     """Windowed usage aggregates for the Overview dashboard: answer counts,
     latency percentiles (today + window), and the per-model split."""
-    now = datetime.utcnow()
+    now = utcnow()
     today_start = now.strftime("%Y-%m-%dT00:00:00")
     window_start = (now - timedelta(days=days)).isoformat()
     with get_session() as db:
@@ -285,7 +286,7 @@ def export_audit_csv(
 
 
 def purge_old_entries(days: int) -> int:
-    cutoff = (datetime.utcnow() - timedelta(days=days)).isoformat()
+    cutoff = (utcnow() - timedelta(days=days)).isoformat()
     with get_session() as db:
         deleted = db.query(AuditLog).filter(AuditLog.timestamp < cutoff).delete()
         return deleted

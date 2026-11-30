@@ -47,6 +47,7 @@ from app.logger import log, log_error
 from app.metrics import increment
 from az_core.pii import scan_pii, redact_pii
 from app.runtime_config import PII_SCAN_MODE
+from az_core.clock import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +259,7 @@ def admin_release_quarantine(item_id: QuarantineItemId,
                 r = db.get(QuarantinedDoc, item_id)
                 if r:
                     r.status = "released"
-                    r.reviewed_at = _dt.datetime.utcnow().isoformat()
+                    r.reviewed_at = utcnow().isoformat()
                     r.release_error = None
         except Exception as e:
             # Stay held and say why. A failed release that reports success is
@@ -367,7 +368,7 @@ def admin_delete_quarantine(item_id: QuarantineItemId,
             _check_department_write(current_user, row.department or "general",
                                     action="discard from")
         row.status = "deleted"
-        row.reviewed_at = _dt.datetime.utcnow().isoformat()
+        row.reviewed_at = utcnow().isoformat()
     log("quarantine_deleted", quarantine_id=item_id, admin_id=current_user["id"])
     return {"status": "deleted", "id": item_id}
 def _check_department_write(current_user: dict, department: str,

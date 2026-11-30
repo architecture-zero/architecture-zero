@@ -2,6 +2,7 @@ from datetime import datetime, date, timedelta
 from sqlalchemy import text
 from app.db import get_session
 from app.models import Message
+from az_core.clock import utcnow
 
 
 def init_db():
@@ -26,7 +27,7 @@ def save_message(session: str, role: str, content: str, model: str = None, user_
             role=role,
             content=content,
             model=model,
-            timestamp=datetime.utcnow().isoformat(),
+            timestamp=utcnow().isoformat(),
         ))
 
 
@@ -73,7 +74,7 @@ def purge_anonymous_sessions(days: int) -> dict:
     tracking" also mean "no content hoarding". Feedback rows die with
     their session (delete them FIRST - the session list is derived from
     messages, so it must still exist when feedback is matched)."""
-    cutoff = (datetime.utcnow() - timedelta(days=days)).isoformat()
+    cutoff = (utcnow() - timedelta(days=days)).isoformat()
     stale = ("SELECT session FROM messages GROUP BY session "
              "HAVING MAX(user_id) IS NULL AND MAX(timestamp) < :cutoff")
     with get_session() as db:
@@ -119,7 +120,7 @@ def upsert_session_meta(session_id: str, name: str | None = None,
     """Create or update session metadata. Pass None to leave a field
     unchanged. Update is owner-scoped; a create stamps the owner."""
     from app.models import ChatSession
-    now = datetime.utcnow().isoformat()
+    now = utcnow().isoformat()
     with get_session() as db:
         row = _scope_meta(db.query(ChatSession), session_id, user_id).first()
         if row:

@@ -48,6 +48,7 @@ import math
 import os
 import sys
 import time
+from az_core.clock import utcnow
 
 LOCK_PATH = "/tmp/eval_retrieval.lock"
 REPORT_PATH = "/tmp/eval_retrieval-last-report.txt"
@@ -446,7 +447,7 @@ def run_answers(questions, n_results, label=""):
         return None
 
     run_id = str(_uuid.uuid4())
-    run_at = _dt.datetime.utcnow().isoformat()
+    run_at = utcnow().isoformat()
     payload = [{"id": q.id, "question": q.question, "category": q.category,
                 "expected_source": q.expected_source, "notes": q.notes,
                 "as_level": q.as_level, "holdout": q.holdout or 0,
@@ -664,7 +665,7 @@ def run_cohort(questions, top_k, misses_only, label="", stamp=False):
         import datetime as _dt
         from app.eval_runner import _persist_rag_metric
         _persist_rag_metric("script:eval_retrieval",
-                            _dt.datetime.utcnow().isoformat(),
+                            utcnow().isoformat(),
                             {"pct": pct, "hits": hits, "total": scored})
         print(f"  stamped data/rag_metrics.json (run_id script:eval_retrieval)")
     return out

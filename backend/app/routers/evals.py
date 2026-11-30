@@ -32,6 +32,7 @@ from app.logger import log
 from app.config import get_config
 from app.runtime_config import (_config_or_default, DEFAULT_MODEL,
                                 EVAL_JUDGE_MODEL_DEFAULT)
+from az_core.clock import utcnow
 
 router = APIRouter()
 
@@ -122,7 +123,7 @@ def seed_eval_questions(current_user: dict = Depends(require_owner)):
         existing = db.query(EvalQuestion).count()
         if existing > 0:
             raise HTTPException(status_code=409, detail=f"Already have {existing} questions. Delete all first.")
-        now = _dt.datetime.utcnow().isoformat()
+        now = utcnow().isoformat()
         # A question listed twice is seeded once, as the startup sync does.
         seen: set[str] = set()
         for category, question, notes, expected_source, as_level, holdout, setup_turns in questions:
@@ -163,7 +164,7 @@ def create_eval_question(body: EvalQuestionIn, current_user: dict = Depends(requ
             expected_source=(body.expected_source or None),
             as_level=body.as_level,
             holdout=(1 if body.holdout else 0),
-            created_at=_dt.datetime.utcnow().isoformat(),
+            created_at=utcnow().isoformat(),
         )
         db.add(row)
         db.flush()
@@ -245,7 +246,7 @@ def run_evals(body: EvalRunRequest, current_user: dict = Depends(require_owner))
                    "measure a half-migrated index. Retry after both startup_sync_done "
                    "lines appear in the backend logs.")
     run_id = str(_uuid.uuid4())
-    run_at = _dt.datetime.utcnow().isoformat()
+    run_at = utcnow().isoformat()
     # Answer-model resolution: the eval writer is its OWN config slot
     # (eval_answer_model), independent of the admin chat dial, so a chat-model
     # change never silently changes what a measurement measures. It may hold

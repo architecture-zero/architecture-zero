@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from app.crypto_at_rest import encrypt_at_rest, try_decrypt_at_rest
 from app.db import get_session
 from app.models import RefreshToken, User
+from az_core.clock import utcnow
 
 
 def _user_to_dict(user: User) -> dict:
@@ -61,7 +62,7 @@ def create_user(username: str, password_hash: str, role: str = "member",
             role=role,
             permissions="{}",
             department=department,
-            created_at=datetime.utcnow().isoformat(),
+            created_at=utcnow().isoformat(),
         )
         db.add(user)
         db.flush()
@@ -188,7 +189,7 @@ def claim_first_owner(username: str, password_hash: str) -> int:
             raise
         user = User(username=username, password_hash=password_hash, role="owner",
                     permissions="{}", department="general",
-                    created_at=datetime.utcnow().isoformat())
+                    created_at=utcnow().isoformat())
         db.add(user)
         db.flush()          # IntegrityError: the username is taken
         return user.id
