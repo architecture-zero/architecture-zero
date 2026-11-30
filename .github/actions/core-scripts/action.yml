@@ -9,6 +9,12 @@
 #   - uses: architecture-zero/architecture-zero/.github/actions/core-scripts@<full commit sha>
 #   - run: bash "$AZ_CORE_SCRIPTS/pull_bases.sh" "$PWD"
 #
+# check_extractor.sh joined them with az_core 1.2.0 (2026-11-29): the
+# extractor's locks, and a surface's own client read through it, in a gate
+# against the image the surface pins and after a deploy against the box that
+# runs. It reads the core's sample builder (extractor/tests/sample_files.py)
+# from this same download.
+#
 # Pin it by the full commit sha, never a branch or a tag: the sha is the
 # content, so nothing changes under a surface without a commit in that
 # surface. The runner downloads this repository at that commit and runs this
@@ -20,7 +26,7 @@ name: Architecture Zero core scripts
 description: >-
   Puts the core's backend/scripts folder, at the commit this action is pinned
   to, in the job's environment as AZ_CORE_SCRIPTS (wait_backend_healthy.sh,
-  pull_bases.sh).
+  pull_bases.sh, check_extractor.sh).
 runs:
   using: composite
   steps:
@@ -29,7 +35,8 @@ runs:
       run: |
         set -euo pipefail
         dir="$(cd "$GITHUB_ACTION_PATH/../../../backend/scripts" && pwd)"
-        for f in wait_backend_healthy.sh pull_bases.sh ../../packages/az-core/src/az_core/scanned_images.py; do
+        for f in wait_backend_healthy.sh pull_bases.sh check_extractor.sh \
+            ../../packages/az-core/src/az_core/scanned_images.py ../../extractor/tests/sample_files.py; do
           if [ ! -f "$dir/$f" ]; then
             echo "::error::core-scripts: $f is not in this copy of the core ($dir)"
             exit 1

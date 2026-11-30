@@ -298,7 +298,9 @@ jobs:
   # way a surface runs it: it names the core's backend/scripts in the job's
   # environment, and the lister pull_bases.sh calls runs from that copy with
   # no install, reading a checkout it is given. The scripts' own behavior is
-  # the tests job's (test_pull_bases.py, test_wait_backend_healthy.py).
+  # the tests job's (test_pull_bases.py, test_wait_backend_healthy.py,
+  # test_check_extractor.py), and the image job runs check_extractor.sh
+  # against real boxes.
   core-scripts:
     name: core-scripts action (names the scripts, the lister runs from them)
     runs-on: ubuntu-26.04
@@ -312,7 +314,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for f in wait_backend_healthy.sh pull_bases.sh; do test -f "$AZ_CORE_SCRIPTS/$f"; done
+          for f in wait_backend_healthy.sh pull_bases.sh check_extractor.sh ../../extractor/tests/sample_files.py; do test -f "$AZ_CORE_SCRIPTS/$f"; done
           bases="$(python3 -I "$AZ_CORE_SCRIPTS/../../packages/az-core/src/az_core/scanned_images.py" --bases --root "$GITHUB_WORKSPACE")"
           echo "$bases"
           test -n "$bases"
@@ -379,32 +381,44 @@ jobs:
       - name: Build frontend image
         run: docker build ./frontend
       # The extractor as compose runs it, with every lock the compose file
-      # sets: check_locks.py proves each one from inside the running box, and
-      # a PDF goes through the shared socket volume from a second container
-      # with the backend's own client - the path the backend takes.
+      # sets, checked by backend/scripts/check_extractor.sh (2026-11-29), the
+      # script every deployed surface runs after its deploy: check_locks.py
+      # proves each lock from inside the running box, then the backend's own
+      # client reads a PDF and a docx through the shared socket volume, and is
+      # refused as it should be for a file with no text, bytes that are not a
+      # PDF and a socket that is not there.
       - name: Start the extractor as compose runs it
+        run: docker compose up -d --build extractor
+      - name: The extractor's locks hold, and the client reads through it (compose's box)
+        run: bash backend/scripts/check_extractor.sh --container az_extractor --client backend/app/text_extract.py
+      # The form a surface's gate and the release run: a throwaway box from
+      # the image, started with the same locks, then removed with its volume.
+      - name: The same, in a throwaway box from the image
+        run: bash backend/scripts/check_extractor.sh --image "$(docker inspect --format '{{.Image}}' az_extractor)" --client backend/app/text_extract.py
+      # The control: a box from the same image with none of the locks must
+      # fail the check, so the green above is the locks holding, not a check
+      # that passes whatever it sees. Workflow commands are off while it runs,
+      # so the ::error:: lines it is expected to print are not annotations.
+      - name: A box with no locks fails the check (the control)
         run: |
-          docker compose up -d --build extractor
-          for i in $(seq 1 30); do
-            docker compose exec -T extractor python -I -c "import socket; s = socket.socket(socket.AF_UNIX); s.connect('/run/extractor/extractor.sock')" && break
-            sleep 1
-          done
-      - name: The extractor's locks hold in the running box
-        run: docker compose exec -T extractor python -I check_locks.py
-      - name: A PDF through the socket, end to end
-        run: |
-          vol=$(docker volume ls -q --filter name=extractor_socket)
-          docker run --rm -v "$vol:/run/extractor" -v "$PWD:/repo:ro" -w /repo python:3.11-slim \
-            python -I -c "
-          import importlib.util, sys
-          sys.path.insert(0, 'extractor/tests')
-          from sample_files import pdf
-          spec = importlib.util.spec_from_file_location('client', 'backend/app/text_extract.py')
-          client = importlib.util.module_from_spec(spec); spec.loader.exec_module(client)
-          text = client.extract_text('policy.pdf', pdf(['Refunds within thirty days']))
-          assert 'Refunds within thirty days' in text, text
-          print('end to end: the box answered the text')
-          "
+          img="$(docker inspect --format '{{.Image}}' az_extractor)"
+          docker volume create ci-unlocked-socket >/dev/null
+          docker run -d --name ci-unlocked -v ci-unlocked-socket:/run/extractor "$img" >/dev/null
+          token="control-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "::stop-commands::$token"
+          if bash backend/scripts/check_extractor.sh --container ci-unlocked --client backend/app/text_extract.py; then
+            passed=yes
+          else
+            passed=no
+          fi
+          echo "::$token::"
+          docker rm -f ci-unlocked >/dev/null
+          docker volume rm ci-unlocked-socket >/dev/null
+          if [ "$passed" = yes ]; then
+            echo "::error::check_extractor.sh passed a box with no locks"
+            exit 1
+          fi
+          echo "the check refused the box with no locks, as it must"
       - name: The extractor's log
         if: always()
         run: docker compose logs extractor | tail -20

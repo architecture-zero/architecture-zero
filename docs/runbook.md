@@ -573,6 +573,20 @@ the running box - every line must read PASS:
 
     docker compose exec extractor python -I check_locks.py
 
+Or the whole check a deployment runs after it starts the box: the locks, then
+the backend's own client reads a PDF and a docx through the socket and is
+refused as it should be for a file with no text, bytes that are not a PDF,
+and a socket that is not there:
+
+    bash backend/scripts/check_extractor.sh --container az_extractor --client backend/app/text_extract.py
+
+This compose file builds the box from `extractor/`. Each az-core release
+(`packages/az-core/README.md`) also publishes it as an image,
+`ghcr.io/architecture-zero/az-extractor`, which a deployment can run instead
+by its digest (the release's notes give the line): replace the service's
+`build:` with that `image:`, keep every other line of the block, and its base
+is then the one patched as of that release.
+
 `docker compose logs extractor` has one line per file (the outcome and the
 milliseconds, never the content): `timeout` and `memory` are files stopped at
 a limit. If the service is down, uploads of PDF and docx answer 500 with

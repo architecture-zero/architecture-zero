@@ -12,7 +12,7 @@ import sys
 import pytest
 
 import worker
-from sample_files import docx, encrypted_pdf, pdf
+from sample_files import docx, encrypted_pdf, pdf, plain_docx
 
 WORDS = "Refunds go to the original card within thirty days"
 WORKER = pathlib.Path(worker.__file__)
@@ -26,6 +26,13 @@ def test_a_pdf_answers_its_text():
 def test_a_docx_answers_its_text():
     got = worker.answer("docx", docx([WORDS, "Second paragraph"]))
     assert got == {"ok": True, "text": f"{WORDS}\nSecond paragraph", "truncated": False}
+
+
+def test_a_docx_built_by_hand_answers_its_text():
+    """plain_docx is what check_extractor.sh's client sends (it has no
+    python-docx), so the box must read it as it reads Word's own."""
+    got = worker.answer("docx", plain_docx([WORDS, "Second & last"]))
+    assert got == {"ok": True, "text": f"{WORDS}\nSecond & last", "truncated": False}
 
 
 def test_a_pdf_with_no_text_is_empty():

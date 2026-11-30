@@ -1,9 +1,17 @@
 name: az-core release
 
-# A tag az-core-v<version> publishes that version of packages/az-core as a
-# wheel on a GitHub Release, with the wheel's sha256 in the notes. Backends pin
-# the wheel by that hash (packages/az-core/README.md). Only this workflow makes
-# a release, always from the tagged commit, after the package's tests pass.
+# A tag az-core-v<version> publishes that version of the core, for every
+# surface that runs it (packages/az-core/README.md):
+#   - packages/az-core as a wheel on a GitHub Release, its sha256 in the notes;
+#   - since 1.2.0 (2026-11-29), the extractor (extractor/) as one image,
+#     ghcr.io/<owner>/az-extractor, its digest in the notes;
+#   - the tagged commit itself, which the core-scripts action is pinned to.
+# A surface pins all three: the wheel by its hash, the image by its digest,
+# the action by the commit. One release is one version of everything a surface
+# takes from the core. Only this workflow makes a release, always from the
+# tagged commit. The package's tests and the extractor's pass first, and the
+# image is pushed only after it ran with its locks, read files through its
+# socket, and scanned clean.
 on:
   push:
     tags:
@@ -18,8 +26,11 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
@@ -33,25 +44,103 @@ jobs:
             exit 1
           fi
           echo "VERSION=$ver" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/az-extractor" >> "$GITHUB_ENV"
       - name: The package's tests
         run: |
           pip install pytest==9.1.1 pyyaml==6.0.3   # pyyaml: scanned_images' tests (ci.yml says why)
           pip install --no-deps -e packages/az-core
           python -m pytest packages/az-core/tests -q
+      # The extractor's own suite, on Linux, where its limits (rlimits) and
+      # its wire (a Unix socket) are real: the parse, the per-file clock, the
+      # memory cap and no file writes, the wire format, and the core's client
+      # against a real server. ci.yml's extractor job runs the same suite on
+      # every push; this is the run the release stands on.
+      - name: The extractor's tests
+        run: |
+          pip install -r extractor/requirements-dev.txt
+          cd extractor && python -m pytest tests -q
       - name: Build the wheel
         run: pip wheel --no-deps -w dist packages/az-core
+      # From a freshly pulled base: the image a surface runs is patched as of
+      # this release, and no later (a base fix arrives with the next release).
+      - name: Build the extractor image
+        shell: bash
+        run: |
+          docker build --pull \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${VERSION}" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            --label "org.opencontainers.image.description=The Architecture Zero extractor: the locked box every PDF and Word file is parsed in" \
+            -t "${IMAGE}:${VERSION}" ./extractor
+      # The check every surface runs (backend/scripts/check_extractor.sh): a
+      # box from this image with every lock the compose files set, each lock
+      # proven from inside it, then the core's client reads through it.
+      - name: The image's locks hold, and the client reads through it
+        run: bash backend/scripts/check_extractor.sh --image "${IMAGE}:${VERSION}" --client backend/app/text_extract.py
+      # The weekly image scan's rule: a HIGH or CRITICAL finding with a
+      # released fix fails, and .trivyignore (read from this checkout) holds
+      # the accepted ones.
+      - name: The image scans clean
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          version: v0.74.0
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}:${{ env.VERSION }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+      # The digest is read from the registry: the sha256 of the manifest it
+      # serves for the tag, which must equal the Docker-Content-Digest it
+      # names and be among the tested image's own repository digests, so the
+      # digest in the notes is the image the steps above ran and scanned.
+      - name: Push the image, and read its digest back from the registry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push -q "${IMAGE}:${VERSION}"
+          repo="${IMAGE#ghcr.io/}"
+          token="$(curl -fsS -u "${GITHUB_ACTOR}:${GH_TOKEN}" "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" \
+            | python -c "import json, sys; print(json.load(sys.stdin)['token'])")"
+          curl -fsS -D headers.txt -o manifest.json -H "Authorization: Bearer ${token}" \
+            -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" \
+            "https://ghcr.io/v2/${repo}/manifests/${VERSION}"
+          served="sha256:$(sha256sum manifest.json | cut -d' ' -f1)"
+          named="$(tr -d '\r' < headers.txt | awk 'tolower($1) == "docker-content-digest:" {print $2}')"
+          if [ "$served" != "$named" ]; then
+            echo "::error::the registry serves ${served} for ${VERSION} but names ${named}"
+            exit 1
+          fi
+          local_digests=" $(docker image inspect --format '{{range .RepoDigests}}{{.}} {{end}}' "${IMAGE}:${VERSION}") "
+          case "$local_digests" in
+            *" ${IMAGE}@${served} "*) ;;
+            *) echo "::error::${IMAGE}@${served} is not the image tested here (its digests:${local_digests})"; exit 1 ;;
+          esac
+          docker logout ghcr.io
+          rm -f headers.txt manifest.json
+          echo "IMAGE_DIGEST=${served}" >> "$GITHUB_ENV"
+          echo "pushed ${IMAGE}@${served}"
       - name: Publish the release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           whl="dist/az_core-${VERSION}-py3-none-any.whl"
           test -f "$whl"
+          test -n "$IMAGE_DIGEST"
           sum="$(sha256sum "$whl" | cut -d' ' -f1)"
           url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$whl")"
-          printf 'az-core %s, built from %s.\n\nPin it in backend/requirements-core.txt:\n\n```\naz-core @ %s --hash=sha256:%s\n```\n' \
-            "$VERSION" "$GITHUB_SHA" "$url" "$sum" > notes.md
+          {
+            printf 'az-core %s, built from %s: the package, the extractor image and the scripts at that commit.\n\n' "$VERSION" "$GITHUB_SHA"
+            printf 'The package, in backend/requirements-core.txt:\n\n```\naz-core @ %s --hash=sha256:%s\n```\n\n' "$url" "$sum"
+            printf 'The extractor, as the extractor service runs it in every compose file:\n\n```\nimage: %s@%s\n```\n\n' "$IMAGE" "$IMAGE_DIGEST"
+            printf 'The scripts, in every job that runs one:\n\n```\nuses: %s/.github/actions/core-scripts@%s\n```\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          } > notes.md
           # --latest=false: the repository's Latest release stays the product's
           # own (v0.x), never a package build.
           gh release create "$GITHUB_REF_NAME" "$whl" --title "az-core $VERSION" --notes-file notes.md --verify-tag --latest=false
-          echo "published $url sha256:$sum"
+          echo "published $url sha256:$sum, ${IMAGE}@${IMAGE_DIGEST}"

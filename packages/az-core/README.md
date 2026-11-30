@@ -25,9 +25,28 @@ Two more serve a repository's files and its CI rather than a running backend
 | `advisory_floors` | version floors for advisories the dependency scan cannot see; a backend's tests run `problems()` on its own `requirements.txt` and `installed_problems()` in its image |
 
 The deploy scripts every backend runs on its build host (`wait_backend_healthy.sh`,
-`pull_bases.sh`) are not in the package: they are the core's
-`backend/scripts/`, which the core-scripts action (`.github/actions/core-scripts`,
-pinned by commit) puts in a workflow job's environment as `AZ_CORE_SCRIPTS`.
+`pull_bases.sh`, and since 1.2.0 `check_extractor.sh`) are not in the package:
+they are the core's `backend/scripts/`, which the core-scripts action
+(`.github/actions/core-scripts`, pinned by commit) puts in a workflow job's
+environment as `AZ_CORE_SCRIPTS`.
+
+## What a release carries
+
+A tag `az-core-v<version>` is one version of everything a deployment takes
+from the core, and its GitHub Release names all three pins:
+
+| What | Where it comes from | How a deployment pins it |
+|---|---|---|
+| this package | the wheel on the release | its sha256, in `backend/requirements-core.txt` |
+| the extractor (since 1.2.0) | the image `ghcr.io/architecture-zero/az-extractor`, built from `extractor/` at the tag | its digest, as the extractor service's `image:` in each compose file |
+| the deploy scripts | `backend/scripts/` at the tagged commit | the commit, in each `uses: architecture-zero/architecture-zero/.github/actions/core-scripts@<sha>` |
+
+The image is pushed only after the extractor's suite passes, a box from it
+runs with every lock the compose files set and reads files through its socket
+(`check_extractor.sh`), and a scan finds no HIGH or CRITICAL finding with a
+fix. Its base is patched as of the release, and no later: a base fix reaches a
+deployment with the next release. The core itself builds the extractor from
+`extractor/`, its source, as anyone running the core from a clone does.
 
 ## The host contract
 
@@ -67,6 +86,10 @@ without a commit in that backend.
 2. Push. CI runs this package's tests and the backend's whole suite against
    this source.
 3. Tag the commit `az-core-v<version>` and push the tag. The release workflow
-   checks the tag names the version, runs the tests, builds the wheel and
-   publishes it with its sha256 on the GitHub Release.
-4. Bump each backend's `requirements-core.txt` to the new line.
+   checks the tag names the version, runs the package's tests and the
+   extractor's, builds the wheel and the image, checks and scans the image,
+   pushes it, reads its digest back from the registry, and publishes the
+   release: the wheel, and the three pins in its notes.
+4. In each deployment, one commit: the `requirements-core.txt` line, the
+   extractor's `image:` in each compose file, and every core-scripts `uses:`
+   line, all from the release's notes.
