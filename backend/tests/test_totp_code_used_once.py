@@ -66,6 +66,7 @@ from pathlib import Path
 
 import pyotp
 import pytest
+from az_core import totp
 
 from app import jwt_auth, security, state_store
 from app.jwt_auth import (LOCKOUT_DURATION_MINUTES, MAX_LOGIN_ATTEMPTS,
@@ -112,19 +113,20 @@ def accounts():
 
 
 @pytest.fixture(autouse=True)
-def _not_at_a_steps_edge():
-    """A test here takes well under a second. Starting one in the last two
-    seconds of a 30-second step could let the step change between making a
-    code and sending it, so those two seconds are waited out."""
-    left = 30 - time.time() % 30
-    if left < 2:
-        time.sleep(left + 0.05)
+def _one_clock(monkeypatch):
+    """The check reads az_core.totp.now(), and every code here is made at that
+    same moment (_code), pinned for the test: no step can change between
+    making a code and sending it, however slow the run. (Until 2026-11-30 a
+    two-second wait at a step's edge stood here; a loaded whole run still
+    crossed the edge.)"""
+    moment = time.time()
+    monkeypatch.setattr(totp, "now", lambda: moment)
 
 
 def _code(seed, step=0):
-    """The code that is right `step` steps from now: -1 the one before, 0
-    the current one, 1 the next. All three are accepted at any moment."""
-    return pyotp.TOTP(seed).at(time.time(), step)
+    """The code that is right `step` steps from the pinned moment: -1 the one
+    before, 0 the current one, 1 the next. All three are accepted."""
+    return pyotp.TOTP(seed).at(totp.now(), step)
 
 
 def _wrong_code(seed):
@@ -567,7 +569,6 @@ _DOORS = {
 
 # Every function under app/ that builds a one-time-password object, with why.
 _MAKERS = {
-    ("security.py", "_matched_step"): "the one comparison, inside the helper",
     ("routers/auth.py", "mfa_setup"): "the provisioning address for a new seed - "
                                       "provisioning_uri only, never a comparison",
 }
@@ -575,7 +576,6 @@ _MAKERS = {
 # What the library offers to check or produce a code with. Only the helper's
 # own comparison may call these on a one-time-password object.
 _COMPARES = {"verify", "now", "at", "generate_otp", "timecode"}
-_COMPARER = ("security.py", "_matched_step")
 
 
 def test_every_door_asks_the_one_helper_and_none_verifies_a_code_itself():
@@ -610,13 +610,16 @@ def test_every_door_asks_the_one_helper_and_none_verifies_a_code_itself():
                 if getattr(call.func, "id", "") == "totp_code_refusal":
                     asks.add(where)
                 attr = call.func.attr if isinstance(call.func, ast.Attribute) else None
-                if where == _COMPARER or attr is None:
+                if attr is None:
                     continue
                 if attr in ("verify", "generate_otp", "timecode") or (makes and attr in _COMPARES):
                     compares.append((rel, node.name, attr))
     assert asks == _DOORS, asks ^ _DOORS
     assert makers == set(_MAKERS), makers ^ set(_MAKERS)
     assert compares == [], compares
+    # The one comparison is the package's (az_core 1.4.0): security takes it
+    # from there, and no function under app/ makes one.
+    assert security._matched_step is totp.matched_step
 
 
 # -- CONTROL -------------------------------------------------------------------

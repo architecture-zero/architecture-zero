@@ -54,13 +54,13 @@ Throwaway accounts of its own, driven through the app's routes; the three
 codes right at any moment (the step before, now, the next) stand in for codes
 typed over a minute, as in test_totp_code_used_once.py.
 """
-import datetime
 import itertools
 import threading
 import time
 
 import pyotp
 import pytest
+from az_core import totp
 
 from app import security, state_store
 from app.jwt_auth import MAX_LOGIN_ATTEMPTS, create_access_token, hash_password
@@ -112,15 +112,20 @@ def accounts():
 
 
 @pytest.fixture(autouse=True)
-def _not_at_a_steps_edge():
-    """No code made here may change step before it is sent."""
-    left = 30 - time.time() % 30
-    if left < 2:
-        time.sleep(left + 0.05)
+def _one_clock(monkeypatch):
+    """The check reads az_core.totp.now(), and every code here is made at that
+    same moment (_code), pinned for the test: no step can change between
+    making a code and sending it, however slow the run. (Until 2026-11-30 a
+    two-second wait at a step's edge stood here; a loaded whole run still
+    crossed the edge.)"""
+    moment = time.time()
+    monkeypatch.setattr(totp, "now", lambda: moment)
 
 
 def _code(seed, step=0):
-    return pyotp.TOTP(seed).at(time.time(), step)
+    """The code that is right `step` steps from the pinned moment: -1 the one
+    before, 0 the current one, 1 the next. All three are accepted."""
+    return pyotp.TOTP(seed).at(totp.now(), step)
 
 
 def _wrong_code(seed):
@@ -267,7 +272,7 @@ def test_with_a_rekey_staged_the_confirm_checks_the_staged_seed_only(client, acc
     r = _confirm(client, someone, _code(old, 1))
     assert r.status_code == 400 and r.json() == {"detail": WRONG}, r.text
     # Not spent there: the live seed's record still holds the re-key's step.
-    assert _step_recorded(someone, old) == pyotp.TOTP(old).timecode(datetime.datetime.now()) - 1
+    assert _step_recorded(someone, old) == int(totp.now() // 30) - 1
     r = _sign_in(client, someone, _code(old, 1))
     assert r.status_code == 200, r.text
 

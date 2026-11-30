@@ -10,6 +10,7 @@ from fastapi import HTTPException, Request
 
 from app import state_store
 from app.env_flags import flag
+from az_core.totp import matched_step as _matched_step
 
 # ── Rate limiting ─────────────────────────────────────────────────────────────
 ENABLE_RATE_LIMIT    = flag("ENABLE_RATE_LIMIT")
@@ -519,19 +520,9 @@ def _used_code_key(user_id: int, seed: str) -> str:
     return f"totp_used:{user_id}:{digest}"
 
 
-def _matched_step(seed: str, code: str) -> int | None:
-    """The time step `code` is right for under `seed` - the current one, the
-    one before or the one after - or None. All three are compared, each in
-    constant time, whichever one matches."""
-    import datetime
-    import pyotp  # function-local, like every other pyotp use in this app
-    totp = pyotp.TOTP(seed)
-    current = totp.timecode(datetime.datetime.now())
-    matched = None
-    for offset in (-1, 0, 1):
-        if pyotp.utils.strings_equal(code, totp.generate_otp(current + offset)):
-            matched = current + offset
-    return matched
+# The step a code is right for: az_core.totp.matched_step since az_core 1.4.0
+# (2026-11-30), imported above as _matched_step. It reads its clock through
+# az_core.totp.now(), which the tests that compare recorded steps pin.
 
 
 def totp_code_refusal(user_id: int, seed: str, code: str, *,
