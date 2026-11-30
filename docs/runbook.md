@@ -527,6 +527,12 @@ record as present. Dead records are dropped and their sources are queued for
 re-embedding on the same boot. Look for `chroma_maintenance` in the log; it
 reports every boot, including the boots where it found nothing.
 
+The API serves while this pass runs. Its read of a healthy collection holds no
+write up. When it finds something to act on, it takes the store write lock,
+reads that collection again and acts on the second read, so a document added
+while the pass runs is kept, and writes wait for that one collection until it
+is done.
+
 `params_drift` in that line means a collection's index parameters differ from
 the current target. The instance will NOT act on it: adopting new parameters
 means dropping and re-adding a healthy collection, and the only copy of its

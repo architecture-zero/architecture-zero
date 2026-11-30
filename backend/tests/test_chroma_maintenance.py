@@ -19,6 +19,7 @@ while exercising nothing.
 import json
 import os
 import sqlite3
+import threading
 
 import pytest
 
@@ -64,6 +65,42 @@ def _seed(client, name="kb_live", n=3):
 
 def _noop(_sources):
     pass
+
+
+_TARGET = {"hnsw:space": "cosine", "hnsw:sync_threshold": 50, "hnsw:batch_size": 25}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rebuild_record(monkeypatch):
+    """Each test starts with no rebuild on record (database._REBUILT_IDS), so
+    a rebuild here never sends a later test's writer to another store."""
+    from app import database
+    monkeypatch.setattr(database, "_REBUILT_IDS", {}, raising=False)
+
+
+class _LockProbe:
+    """Stands in for database._STORE_WRITE_LOCK: a real re-entrant lock that
+    also says which thread holds it and how often it was taken."""
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self.owner = None
+        self.depth = 0
+        self.takes = 0
+
+    def __enter__(self):
+        self._lock.acquire()
+        self.owner = threading.get_ident()
+        self.depth += 1
+        self.takes += 1
+        return self
+
+    def __exit__(self, *exc):
+        self.depth -= 1
+        if not self.depth:
+            self.owner = None
+        self._lock.release()
+        return False
 
 
 def _counts(path):
@@ -262,29 +299,9 @@ def test_the_rebuild_drops_and_re_adds_under_the_store_write_lock(store, monkeyp
     among them - while routes serve, so it takes the store write lock
     (2026-11-24, database.store_write_lock): /api/ingest's read of who holds
     an id and its write cannot land between the drop and the re-add."""
-    import threading
     from app import database
 
-    class _Probe:
-        def __init__(self):
-            self._lock = threading.RLock()
-            self.owner = None
-            self.depth = 0
-
-        def __enter__(self):
-            self._lock.acquire()
-            self.owner = threading.get_ident()
-            self.depth += 1
-            return self
-
-        def __exit__(self, *exc):
-            self.depth -= 1
-            if not self.depth:
-                self.owner = None
-            self._lock.release()
-            return False
-
-    probe = _Probe()
+    probe = _LockProbe()
     monkeypatch.setattr(database, "_STORE_WRITE_LOCK", probe)
     client, path = store
     _seed(client, "kb_locked", n=3)
@@ -316,6 +333,142 @@ def test_the_rebuild_drops_and_re_adds_under_the_store_write_lock(store, monkeyp
     assert seen == [("delete_collection", True), ("upsert", True)]
     assert probe.owner is None, "the lock was not released"
     assert client.get_collection("kb_locked").count() == 3
+
+
+# -- A write that lands while maintenance reads (2026-11-30) ------------------
+#
+# Routes serve while the boot task runs. The first read takes no lock; when
+# it finds something to act on, the store write lock is taken and the
+# collection read again, and the drop, re-add or delete acts on that read.
+
+def test_a_write_landing_between_the_read_and_the_rebuild_survives(store, monkeypatch):
+    """FIX: the racer is /api/ingest's write, landing after the unlocked read.
+    Before, the rebuild re-added the first read's rows and the new row was
+    gone, though its caller had a 200."""
+    client, path = store
+    _seed(client, "kb_window", n=3)
+    real_export = cm._export_records
+    reads = []
+
+    def _read_then_a_writer_lands(col):
+        out = real_export(col)
+        if not reads:
+            client.get_collection("kb_window").upsert(
+                ids=["late"], embeddings=[_vec(7)], documents=["late doc"],
+                metadatas=[{"source": "api"}])
+        reads.append(col.name)
+        return out
+
+    monkeypatch.setattr(cm, "_export_records", _read_then_a_writer_lands)
+    res = cm._maintain_collection("kb_window", _TARGET, _noop, client,
+                                  force_rebuild=True)
+
+    assert res["rebuilt"] is True and res["status"] == "ok", res
+    assert sorted(client.get_collection("kb_window").get()["ids"]) == \
+        ["id0", "id1", "id2", "late"], "the write that landed after the read was lost"
+    assert res["records"] == 4
+
+
+def test_a_dead_id_written_again_before_the_delete_keeps_its_new_row(store, monkeypatch):
+    """FIX: the first read finds id1's vector gone; a writer then writes id1
+    again, whole. Before, the delete of the first read's dead ids took the
+    writer's new row with it."""
+    client, path = store
+    _seed(client, "kb_dead", n=3)
+    real_embs = cm._export_embeddings
+    reads = []
+    cleared = []
+
+    def _id1_dead_then_written_again(col):
+        out, halted = real_embs(col)
+        if not reads:
+            out.pop("id1")
+            client.get_collection("kb_dead").upsert(
+                ids=["id1"], embeddings=[_vec(9)], documents=["fresh"],
+                metadatas=[{"source": "api"}])
+        reads.append(col.name)
+        return out, halted
+
+    monkeypatch.setattr(cm, "_export_embeddings", _id1_dead_then_written_again)
+    res = cm._maintain_collection("kb_dead", _TARGET, cleared.extend, client)
+
+    got = client.get_collection("kb_dead").get(ids=["id1"], include=["documents"])
+    assert got["documents"] == ["fresh"], "the writer's new row was deleted as dead"
+    assert res["dead"] == 0 and cleared == [], res
+
+
+def test_the_dead_path_deletes_under_the_store_write_lock(store, monkeypatch):
+    """FIX: the in-place delete of dead ids runs inside the store write lock,
+    so no writer's row can land between the read that names them and the
+    delete. Before, it ran with no lock."""
+    from app import database
+
+    probe = _LockProbe()
+    monkeypatch.setattr(database, "_STORE_WRITE_LOCK", probe)
+    client, path = store
+    _seed(client, "kb_dead_locked", n=3)
+    real_embs = cm._export_embeddings
+
+    def _id1_dead(col):
+        out, halted = real_embs(col)
+        out.pop("id1", None)
+        return out, halted
+
+    held = []
+    real_get = client.get_collection
+
+    def _watch(name=None, **kw):
+        col = real_get(name=name, **kw)
+        orig_delete = col.delete
+        col.delete = lambda *a, **k: held.append(
+            probe.owner == threading.get_ident()) or orig_delete(*a, **k)
+        return col
+
+    monkeypatch.setattr(cm, "_export_embeddings", _id1_dead)
+    monkeypatch.setattr(client, "get_collection", _watch)
+    res = cm._maintain_collection("kb_dead_locked", _TARGET, _noop, client)
+
+    assert res["dead"] == 1 and res["rebuilt"] is False, res
+    assert held == [True], "the dead ids were deleted outside the store write lock"
+    assert probe.owner is None, "the lock was not released"
+
+
+def test_a_healthy_collection_never_takes_the_store_write_lock(store, monkeypatch):
+    """CONTROL: the boot read of a healthy collection holds no writer up; the
+    lock is taken only when there is something to act on."""
+    from app import database
+
+    probe = _LockProbe()
+    monkeypatch.setattr(database, "_STORE_WRITE_LOCK", probe)
+    client, path = store
+    _seed(client, "kb_fine", n=3)
+    res = cm._maintain_collection("kb_fine", _TARGET, _noop, client)
+
+    assert res["dead"] == 0 and res["rebuilt"] is False and res["status"] == "ok", res
+    assert probe.takes == 0
+
+
+def test_a_writer_holding_a_handle_from_before_a_rebuild_writes_into_the_rebuilt_collection(
+        store, monkeypatch):
+    """FIX: a writer fetches its handle, embeds outside the lock, then writes.
+    When the boot rebuild ran in between, the handle named a collection id
+    that no longer existed and the store refused the write
+    (InvalidCollectionException). database._current hands the writer the
+    rebuilt collection instead."""
+    from app import database
+
+    client, path = store
+    monkeypatch.setattr(database, "client", client)
+    _seed(client, "kb_handle", n=3)
+    held = client.get_collection("kb_handle")
+    res = cm._maintain_collection("kb_handle", _TARGET, _noop, client,
+                                  force_rebuild=True)
+    assert res["rebuilt"] is True, res
+
+    database._write_chunk(held, "after", "written after the rebuild",
+                          {"source": "api"}, _vec(5))
+    ids = client.get_collection("kb_handle").get()["ids"]
+    assert sorted(ids) == ["after", "id0", "id1", "id2"]
 
 
 def test_maintenance_is_idempotent(store):

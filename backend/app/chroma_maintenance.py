@@ -61,6 +61,7 @@ from app.database import (
     collection_metadata,
     _invalidate_lexical_index,
     _CHROMA_PATH,
+    note_rebuilt,
     store_write_lock,
 )
 
@@ -295,39 +296,57 @@ def _maintain_collection(name: str, target: dict,
     if not dead and not halted and not force_rebuild:
         return res
 
-    dead_sources = sorted({(metas[i] or {}).get("source", "unknown") for i in dead})
-    non_file = sorted({(metas[i] or {}).get("source", "unknown") for i in dead
-                       if (metas[i] or {}).get("from_file") != "true"})
+    # The read above took no lock, so a healthy boot holds no writer up.
+    # Acting on it is another matter (2026-11-30): routes serve while this
+    # runs, and a write that landed between that read and the drop below was
+    # not in the export, so the re-add left it out - its caller had a 200 and
+    # the row was gone - and a dead id a writer had written again since was
+    # deleted with its new row. So the store write lock comes first, the
+    # collection is read again inside it, and everything below acts on that
+    # second read. A halt in either read keeps the rebuild path: an index that
+    # errored once is not trusted with an in-place delete.
+    with store_write_lock():
+        col = client.get_collection(name=name)
+        ids, docs, metas = _export_records(col)
+        embs, halted_again = _export_embeddings(col)
+        halted = halted or halted_again
+        healthy = [i for i, rid in enumerate(ids) if rid in embs]
+        dead = [i for i, rid in enumerate(ids) if rid not in embs]
+        res.update(records=len(ids), dead=len(dead), halted=halted)
 
-    # A halted export means the index errored mid-read: it is CORRUPT, and the
-    # in-place delete below would run against that same corrupt index - which
-    # can crash the process natively and boot-loop the container, a state no
-    # unattended boot recovers from. The rebuild path never touches the corrupt
-    # index; it drops the collection and re-adds the healthy exports. So a halt
-    # FORCES the rebuild regardless of anything else.
-    if halted:
-        log.error("%s: embedding export HALTED - forcing the rebuild path "
-                  "(an in-place delete against a corrupt index risks a native "
-                  "crash and a restart loop)", name)
-    if force_rebuild:
-        log.warning("%s: rebuild FORCED by the force-rebuild flag "
-                    "(write-side corruption lever - see %s)",
-                    name, _FORCE_REBUILD_FILE)
-    if halted or force_rebuild:
-        # The drop and the re-add under the store write lock (2026-11-24;
-        # database.store_write_lock says why): the re-add writes every row of
-        # the collection, the file sync's and the system records' among them,
-        # while routes are serving - /api/ingest's read of an id's owner and
-        # its write wait until the rebuild is whole. No embed here.
-        with store_write_lock():
+        dead_sources = sorted({(metas[i] or {}).get("source", "unknown") for i in dead})
+        non_file = sorted({(metas[i] or {}).get("source", "unknown") for i in dead
+                           if (metas[i] or {}).get("from_file") != "true"})
+
+        # A halted export means the index errored mid-read: it is CORRUPT, and
+        # the in-place delete below would run against that same corrupt index -
+        # which can crash the process natively and boot-loop the container, a
+        # state no unattended boot recovers from. The rebuild path never touches
+        # the corrupt index; it drops the collection and re-adds the healthy
+        # exports. So a halt FORCES the rebuild regardless of anything else.
+        if halted:
+            log.error("%s: embedding export HALTED - forcing the rebuild path "
+                      "(an in-place delete against a corrupt index risks a native "
+                      "crash and a restart loop)", name)
+        if force_rebuild:
+            log.warning("%s: rebuild FORCED by the force-rebuild flag "
+                        "(write-side corruption lever - see %s)",
+                        name, _FORCE_REBUILD_FILE)
+        if halted or force_rebuild:
+            # The drop and the re-add under the store write lock (2026-11-24;
+            # database.store_write_lock says why): the re-add writes every row
+            # of the collection, the file sync's and the system records' among
+            # them, while routes are serving - /api/ingest's read of an id's
+            # owner and its write wait until the rebuild is whole. No embed here.
             client.delete_collection(name)
-            # get_or_create + upsert, NOT create + add. Routers are serving while
-            # this runs, and any read path can re-mint a collection through
-            # get_or_create_collection between the delete above and this line - in
-            # which case create_collection raises a uniqueness error, the export is
-            # dropped on the floor, and the collection keeps only what the racer
-            # wrote. Adopting the racer's collection is correct here rather than
-            # lossy, because every re-minter stamps this same parameter dict.
+            # get_or_create + upsert, NOT create + add. Routers are serving
+            # while this runs, and any read path can re-mint a collection
+            # through get_or_create_collection between the delete above and
+            # this line - in which case create_collection raises a uniqueness
+            # error, the export is dropped on the floor, and the collection
+            # keeps only what the racer wrote. Adopting the racer's collection
+            # is correct here rather than lossy, because every re-minter stamps
+            # this same parameter dict.
             new_col = client.get_or_create_collection(name=name,
                                                       metadata=dict(target))
             for start in range(0, len(healthy), _PAGE):
@@ -339,8 +358,18 @@ def _maintain_collection(name: str, target: dict,
                     metadatas=[(metas[i] if metas[i] else {"source": "unknown"})
                                for i in batch],
                 )
-        res["rebuilt"] = True
-        col = new_col
+            # A writer that fetched its handle before the drop writes after
+            # this lock is let go: database._current hands it this one.
+            note_rebuilt(name, new_col)
+            res["rebuilt"] = True
+            col = new_col
+        elif dead:
+            # Parameters are not the issue and the index reads cleanly: just
+            # drop the dead records so the fingerprint clear below makes the
+            # startup sync re-embed exactly those chunks.
+            col.delete(ids=[ids[i] for i in dead])
+
+    if res["rebuilt"]:
         count = col.count()
         if count < len(healthy):
             # Belt and braces: force a file re-ingest of everything this
@@ -351,11 +380,6 @@ def _maintain_collection(name: str, target: dict,
                       name, count, len(healthy))
             clear_fingerprints(sorted({(m or {}).get("source", "unknown")
                                        for m in metas}))
-    elif dead:
-        # Parameters are not the issue and the index reads cleanly: just drop
-        # the dead records so the fingerprint clear below makes the startup
-        # sync re-embed exactly those chunks.
-        col.delete(ids=[ids[i] for i in dead])
 
     if dead:
         clear_fingerprints(dead_sources)

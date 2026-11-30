@@ -57,9 +57,10 @@ def store_write_lock():
     restamp_reused_chunks' whole writes and its metadata updates with the
     re-read each update takes first, restore_chunk_metadata with the read of
     the text it restores onto, and put_rows_back
-    - and chroma_maintenance's collection rebuild, which re-adds every row of
-    a collection; and POST /api/ingest's read of who holds its id together
-    with the write that follows it.
+    - and chroma_maintenance's second read of a collection it acts on,
+    through the rebuild that re-adds every row or the delete of its dead ids
+    (2026-11-30; the first read takes no lock); and POST /api/ingest's read
+    of who holds its id together with the write that follows it.
 
     Why: /api/ingest refuses an id a system writer holds (from_file or
     auto_generated "true" - the knowledge file sync, the system records), and
@@ -82,8 +83,8 @@ def store_write_lock():
     for the read and the write that must be one step, so writers do not
     queue behind one another's calls to the embedding service (the route's
     held its embed for one 2026-11-24 commit; a slow embed held every writer
-    with it). The longest hold is a collection rebuild at boot, which
-    re-adds every row (no embed).
+    with it). The longest hold is a collection rebuild at boot, which reads
+    the collection again and re-adds every row (no embed).
 
     Taken last: nothing that holds it takes a source lock or the upload lock,
     so the lock order written beside ingest_sync._source_lock stands.
@@ -104,6 +105,35 @@ def store_write_lock():
     (scripts/injection_probe.py beside a live server) is outside it."""
     with _STORE_WRITE_LOCK:
         yield
+
+
+# The id each collection's boot rebuild gave it, by name (2026-11-30). Written
+# by note_rebuilt under the store write lock, read by _current under it.
+_REBUILT_IDS: dict[str, str] = {}
+
+
+def note_rebuilt(name: str, col) -> None:
+    """Record the handle chroma_maintenance's rebuild left for `name`. Call it
+    under the store write lock, before the lock is let go."""
+    _REBUILT_IDS[name] = str(col.id)
+
+
+def _current(col):
+    """`col`, or the rebuilt collection's handle when `col` is older than a
+    rebuild (2026-11-30).
+
+    A handle names its collection by id. The boot rebuild drops a collection
+    and makes it again under the store write lock, and the new one has a new
+    id. A writer fetches its handle, embeds outside the lock, then takes the
+    lock to write; when a rebuild ran between the two, the write went to an id
+    that no longer exists and the store refused it (InvalidCollectionException,
+    the caller saw an error; filed with the 11-24 ingest race). Every writer
+    calls this first thing under the lock. It is a dict read unless a rebuild
+    ran in this process."""
+    rebuilt = _REBUILT_IDS.get(getattr(col, "name", None))
+    if rebuilt is None or str(getattr(col, "id", "")) == rebuilt:
+        return col
+    return client.get_collection(name=col.name)
 
 
 GLOBAL_COLLECTION = "knowledge_base"
@@ -751,6 +781,7 @@ def _write_chunk(col, doc_id: str, text: str, meta: dict, embedding: list[float]
     gated and embedded, and only the write, under the store write lock
     (2026-11-24; store_write_lock says why)."""
     with store_write_lock():
+        col = _current(col)
         _drop_held_rows(col, [doc_id])
         col.upsert(
             ids=[doc_id],
@@ -856,6 +887,7 @@ def add_documents_batch(entries: list[tuple[str, str, dict]],
         # Each slice embeds first, then takes the store write lock for its
         # write alone (2026-11-24; store_write_lock says why).
         with store_write_lock():
+            col = _current(col)
             _drop_held_rows(col, ids[sl])   # a write replaces, never merges (2026-10-29)
             col.upsert(ids=ids[sl], embeddings=embeddings,
                        documents=texts[sl], metadatas=metas[sl])
@@ -1086,6 +1118,7 @@ def restamp_reused_chunks(entries: list[tuple[str, str, dict]],
     for start in range(0, len(ids), EMBED_BATCH_SIZE):
         sl = slice(start, start + EMBED_BATCH_SIZE)
         with store_write_lock():
+            col = _current(col)
             got = col.get(ids=ids[sl], include=["documents", "metadatas"])
             now = {i: (d, m or {}) for i, d, m in zip(
                 got.get("ids") or [], got.get("documents") or [], got.get("metadatas") or [])}
@@ -1126,6 +1159,7 @@ def _replace_rows(col, rows: list[tuple[str, str, dict, list]]) -> None:
     under the store write lock (2026-11-24): the store's update and upsert
     MERGE metadata, so only a delete removes a key a row should not keep."""
     with store_write_lock():
+        col = _current(col)
         col.delete(ids=[w[0] for w in rows])
         col.upsert(ids=[w[0] for w in rows], embeddings=[w[3] for w in rows],
                    documents=[w[1] for w in rows], metadatas=[w[2] for w in rows])
@@ -1181,6 +1215,7 @@ def restore_chunk_metadata(snapshot: dict[str, dict], department: str | None = N
         # like every writer (2026-11-24) - and reads the text it restores
         # them onto inside the same hold.
         with store_write_lock():
+            col = _current(col)
             same, again = list(sl), []
             if first_read is not None:
                 got = col.get(ids=sl, include=["documents"])
@@ -1266,6 +1301,7 @@ def put_rows_back(rows: dict[str, tuple[str | None, dict, object]],
         # every writer (2026-11-24): from its read of what is held through its
         # last write of the slice, any embed above already made.
         with store_write_lock():
+            col = _current(col)
             held = col.get(ids=sl, include=["metadatas", "documents"])
             wider = [doc_id for doc_id, meta in zip(held["ids"], held["metadatas"])
                      if set(meta or {}) - set(rows[doc_id][1])]
