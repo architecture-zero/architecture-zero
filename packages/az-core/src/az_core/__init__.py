@@ -9,4 +9,4 @@ by name. host_contract.HOST lists every one, and host_contract.check() proves
 a backend offers them all.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

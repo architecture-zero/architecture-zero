@@ -16,9 +16,22 @@ these modules is one change here and a version bump in each backend.
 | `access_log` | drops query strings from uvicorn's access log |
 | `restore_flag` | a database a restore put back keeps no session |
 
+Two more serve a repository's files and its CI rather than a running backend
+(since 1.1.0). They import nothing from a host:
+
+| Module | What it does |
+|---|---|
+| `scanned_images` | every image a stack pulls or builds, once each: what the weekly image scan reads (`python -m az_core.scanned_images --root . --json`), and the Dockerfile bases a build host pulls first (`--bases`, standard library only) |
+| `advisory_floors` | version floors for advisories the dependency scan cannot see; a backend's tests run `problems()` on its own `requirements.txt` and `installed_problems()` in its image |
+
+The deploy scripts every backend runs on its build host (`wait_backend_healthy.sh`,
+`pull_bases.sh`) are not in the package: they are the core's
+`backend/scripts/`, which the core-scripts action (`.github/actions/core-scripts`,
+pinned by commit) puts in a workflow job's environment as `AZ_CORE_SCRIPTS`.
+
 ## The host contract
 
-These modules run inside a backend and use some of that backend's own modules
+The first nine modules run inside a backend and use some of that backend's own modules
 by name (its logger, metrics, alerting, settings and database).
 `az_core/host_contract.py` lists every one. A backend calls
 `az_core.host_contract.check()` at startup and in its tests; it raises, naming

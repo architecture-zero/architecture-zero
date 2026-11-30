@@ -275,7 +275,9 @@ jobs:
           python-version: "3.11"
       - name: The package's tests
         run: |
-          pip install pytest==9.1.1
+          # PyYAML: scanned_images reads compose files with it (the version
+          # the backend image carries); nothing else in the package needs it.
+          pip install pytest==9.1.1 pyyaml==6.0.3
           pip install --no-deps -e packages/az-core
           python -m pytest packages/az-core/tests -q
       - name: The wheel builds and holds every module
@@ -291,6 +293,29 @@ jobs:
           print(whl, "holds", len(src) - len(missing), "of", len(src), "modules")
           raise SystemExit(f"missing from the wheel: {missing}" if missing else 0)
           EOF
+
+  # The core-scripts action (.github/actions/core-scripts, 2026-11-29), run the
+  # way a surface runs it: it names the core's backend/scripts in the job's
+  # environment, and the lister pull_bases.sh calls runs from that copy with
+  # no install, reading a checkout it is given. The scripts' own behavior is
+  # the tests job's (test_pull_bases.py, test_wait_backend_healthy.py).
+  core-scripts:
+    name: core-scripts action (names the scripts, the lister runs from them)
+    runs-on: ubuntu-26.04
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/core-scripts
+      - name: The folder it named holds the scripts, and the lister reads this checkout from it
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in wait_backend_healthy.sh pull_bases.sh; do test -f "$AZ_CORE_SCRIPTS/$f"; done
+          bases="$(python3 -I "$AZ_CORE_SCRIPTS/../../packages/az-core/src/az_core/scanned_images.py" --bases --root "$GITHUB_WORKSPACE")"
+          echo "$bases"
+          test -n "$bases"
 
   # The file reader's locked box (extractor/): the parse, the per-file clock,
   # memory cap and no-file-writes limit, the wire format, and the backend's

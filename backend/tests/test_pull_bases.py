@@ -3,12 +3,13 @@ builds (2026-11-21).
 
 A host keeps the bases it pulled first and builds on them from then on: a
 build without --pull takes the local tag, and a build's own --pull does not
-move that tag. The script pulls each base that list_scanned_images.py --bases
-names, so the builds after it start from what the registry holds now. These
+move that tag. The script pulls each base that az_core's scanned_images
+--bases names, so the builds after it start from what the registry holds now. These
 drive it against a stand-in `docker` (a small executable on a PATH that holds
 no other, which a lookup confirms before any case runs), in a throwaway
-repository holding the script, the lister and fixture Dockerfiles, and never
-against the real one.
+repository holding the script, the lister (where a copy of the core holds
+it: packages/az-core/src/az_core) and fixture Dockerfiles, and never against
+the real one.
 
 FIX (each fails where the script is missing):
   - every base is pulled by name, once each, and nothing else is called
@@ -17,6 +18,9 @@ FIX (each fails where the script is missing):
   - a listing that fails stops the script, non-zero, before any pull
   - it finds its repository from wherever it is called (every case runs it
     from a folder outside the repository)
+  - given a checkout (2026-11-29, the core-scripts action's form), it reads
+    that checkout and not the one it sits in; a checkout that is not there
+    stops it before any pull
   - the script is LF-only ASCII with no eval
 CONTROL (true with or without the script, by design):
   - the stand-in refuses a pull it was told to refuse: the instrument the
@@ -34,9 +38,10 @@ from pathlib import Path
 
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-SCRIPT = SCRIPTS / "pull_bases.sh"
-LISTER = SCRIPTS / "list_scanned_images.py"
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "backend" / "scripts" / "pull_bases.sh"
+LISTER_AT = Path("packages") / "az-core" / "src" / "az_core" / "scanned_images.py"
+LISTER = REPO / LISTER_AT
 
 # The stand-in. It writes every call it gets to calls.log, refuses a pull of
 # any image named in the file `fail`, and refuses anything that is not a pull.
@@ -127,7 +132,8 @@ def box(tmp_path):
     for d in (bin_dir, state, elsewhere, repo / "backend" / "scripts"):
         d.mkdir(parents=True)
     shutil.copyfile(SCRIPT, repo / "backend" / "scripts" / "pull_bases.sh")
-    shutil.copyfile(LISTER, repo / "backend" / "scripts" / "list_scanned_images.py")
+    (repo / LISTER_AT).parent.mkdir(parents=True)
+    shutil.copyfile(LISTER, repo / LISTER_AT)
     stub = bin_dir / "docker"
     stub.write_bytes(STUB.encode("ascii"))   # LF, on any platform
     stub.chmod(0o755)
@@ -147,18 +153,20 @@ def box(tmp_path):
         pytest.fail("the `docker` this bash would call is not the stand-in - no case was run")
 
     class Box:
-        def dockerfiles(self, files):
+        other = tmp_path / "other-checkout"
+
+        def dockerfiles(self, files, into=None):
             for rel, text in files.items():
-                p = repo / rel
+                p = (into or repo) / rel
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(text.encode("ascii"))
 
         def refuse(self, *images):
             (state / "fail").write_bytes((" ".join(images) + "\n").encode("ascii"))
 
-        def run(self):
+        def run(self, *args):
             script = (repo / "backend" / "scripts" / "pull_bases.sh").as_posix()
-            done = subprocess.run([bash, script], env=env_for({}), cwd=str(elsewhere),
+            done = subprocess.run([bash, script, *args], env=env_for({}), cwd=str(elsewhere),
                                   capture_output=True, text=True, timeout=120)
             return Outcome(done.returncode, done.stdout + done.stderr, state)
 
@@ -199,11 +207,26 @@ def test_a_listing_that_fails_stops_before_any_pull(box):
     r = box.run()
     assert r.code != 0, r.output
     assert r.calls == []
-    assert "list_scanned_images: " in r.output and "through a variable" in r.output
+    assert "scanned_images: " in r.output and "through a variable" in r.output
 
 
 def test_no_dockerfile_at_all_stops_before_any_pull(box):
     r = box.run()
+    assert r.code != 0, r.output
+    assert r.calls == []
+
+
+def test_a_checkout_given_is_the_one_read(box):
+    box.dockerfiles(BASES)
+    box.dockerfiles({"svc/Dockerfile": "FROM redis:8-alpine\n"}, into=box.other)
+    r = box.run(box.other.as_posix())
+    assert r.code == 0, r.output
+    assert r.calls == ["pull -q redis:8-alpine"]
+
+
+def test_a_checkout_that_is_not_there_stops_before_any_pull(box):
+    box.dockerfiles(BASES)
+    r = box.run((box.other / "missing").as_posix())
     assert r.code != 0, r.output
     assert r.calls == []
 

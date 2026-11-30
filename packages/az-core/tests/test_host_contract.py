@@ -18,10 +18,18 @@ from az_core import host_contract
 SRC = pathlib.Path(az_core.__file__).resolve().parent
 PYPROJECT = SRC.parents[1] / "pyproject.toml"
 OWN = {"__init__.py", "host_contract.py"}
+# The two modules that serve a repository's files and its CI, not a running
+# backend (az_core 1.1.0, 2026-11-29): they import nothing from a host, and
+# the tests below hold them to that.
+TOOLS = {"advisory_floors.py", "scanned_images.py"}
 
 
 def _modules():
     return sorted(p for p in SRC.glob("*.py") if p.name not in OWN)
+
+
+def _backend_modules():
+    return [p for p in _modules() if p.name not in TOOLS]
 
 
 def _host_uses(path):
@@ -60,9 +68,16 @@ def _all_uses():
 
 
 def test_the_package_holds_the_nine_modules():
-    assert [p.stem for p in _modules()] == sorted([
+    assert [p.stem for p in _backend_modules()] == sorted([
         "access_log", "body_limit", "boot_history", "closing_stream",
         "model_catalog", "pii", "restore_flag", "self_check", "turn_guard"])
+
+
+def test_the_tool_modules_are_there_and_take_nothing_from_a_host():
+    assert {p.name for p in _modules()} - {p.name for p in _backend_modules()} == TOOLS
+    for p in _modules():
+        if p.name in TOOLS:
+            assert _host_uses(p) == {}, p.name
 
 
 def _listed(module):

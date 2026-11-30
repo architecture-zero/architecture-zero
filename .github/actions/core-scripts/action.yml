@@ -1,0 +1,39 @@
+# The core's deploy scripts, for a workflow job on any Architecture Zero
+# surface (2026-11-29).
+#
+# wait_backend_healthy.sh and pull_bases.sh were one copy on every surface,
+# kept the same text by a drift checker. Now they live here once, in
+# backend/scripts/, and a job uses this action to put that folder, at the
+# commit the action is pinned to, in its environment as AZ_CORE_SCRIPTS:
+#
+#   - uses: architecture-zero/architecture-zero/.github/actions/core-scripts@<full commit sha>
+#   - run: bash "$AZ_CORE_SCRIPTS/pull_bases.sh" "$PWD"
+#
+# Pin it by the full commit sha, never a branch or a tag: the sha is the
+# content, so nothing changes under a surface without a commit in that
+# surface. The runner downloads this repository at that commit and runs this
+# file from it; the folder named is part of that same download.
+#
+# It checks the scripts are there before it names the folder, so a job that
+# goes on has them: a missing one fails this step, before anything runs.
+name: Architecture Zero core scripts
+description: >-
+  Puts the core's backend/scripts folder, at the commit this action is pinned
+  to, in the job's environment as AZ_CORE_SCRIPTS (wait_backend_healthy.sh,
+  pull_bases.sh).
+runs:
+  using: composite
+  steps:
+    - name: Name the core's scripts at this commit
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir="$(cd "$GITHUB_ACTION_PATH/../../../backend/scripts" && pwd)"
+        for f in wait_backend_healthy.sh pull_bases.sh ../../packages/az-core/src/az_core/scanned_images.py; do
+          if [ ! -f "$dir/$f" ]; then
+            echo "::error::core-scripts: $f is not in this copy of the core ($dir)"
+            exit 1
+          fi
+        done
+        echo "AZ_CORE_SCRIPTS=$dir" >> "$GITHUB_ENV"
+        echo "core scripts: $dir"
