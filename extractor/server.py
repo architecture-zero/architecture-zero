@@ -243,7 +243,7 @@ def make_server(path: str = SOCKET_PATH) -> _Server:
     # (compose's group_add), which is how it connects; any other user in a
     # container that mounts the volume still cannot. Until then the mode was
     # 0o600 and only root, the backend's user then, could reach it.
-    os.chmod(path, 0o660)
+    os.chmod(path, 0o660)  # nosec B103 - owner and group only, by design: the backends join this box's group; others get nothing
     return server
 
 
