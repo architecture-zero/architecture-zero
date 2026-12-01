@@ -109,8 +109,14 @@ def add_peer(body: PeerCreateRequest, current_user: dict = Depends(require_owner
         url = validate_peer_url(body.url)
     except PeerURLRefused as e:
         raise HTTPException(status_code=400, detail=str(e))
+    # A POST with a registered id replaces that row. A key_env the request
+    # leaves out keeps the row's own: reset to "", the shared PEER_API_KEY
+    # would quietly go to that peer. An explicit "" still clears it.
     key_env = _key_env_or_400(body.key_env)
-    peers = [p for p in get_peers() if p.get("id") != body.id]
+    peers = get_peers()
+    if "key_env" not in body.model_fields_set:
+        key_env = next((p.get("key_env", "") for p in peers if p.get("id") == body.id), "")
+    peers = [p for p in peers if p.get("id") != body.id]
     peers.append({
         "id":      body.id,
         "name":    body.name,

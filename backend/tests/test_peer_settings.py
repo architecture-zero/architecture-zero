@@ -22,10 +22,15 @@ FIX (each fails on the code before this change):
   - the registry's door stores a key_env and refuses one outside the prefix
     or not shaped like a variable's name
   - the chat lane and the eval lane ask with PEER_QUERY_N
+  - after the branch's security read (the same day; these fail on its first
+    commit): a key_env that is not a string is refused by its type and the
+    request goes on with no key; the key fault names both sides (the key
+    here, the peer's PEER_KEYS scope or serving switch there); a POST over a
+    registered row keeps its key_env unless it says otherwise
 CONTROL (true before and after):
   - unset, the count is 8 and the wait is 10, as always
   - a row without key_env carries the shared PEER_API_KEY, and none when the
-    shared key is unset
+    shared key is unset; a key_env of None is the shared key
 """
 import importlib.util
 import io
@@ -46,7 +51,7 @@ PUBLIC = "93.184.216.34"
 OWNER_PW = "AdminPass1"          # conftest's Owner
 PEER = {"id": "p1", "name": "Peer One", "url": "https://peer.example.com"}
 # A value nobody would type, to prove a refusal does not quote what it read.
-PROVIDER_VALUE = "sk-zq-provider-value-7311"
+PROVIDER_VALUE = "zq-provider-value-7311"
 
 
 def _fresh_peers():
@@ -240,6 +245,33 @@ def test_control_a_row_without_key_env_carries_the_shared_key(monkeypatch):
     assert "X-Peer-Key" not in sent[-1][0].headers
 
 
+@pytest.mark.parametrize("raw", [["PEER_KEY_7311"], 7311])
+def test_fix_a_key_env_that_is_not_a_name_is_refused_by_its_type(monkeypatch, raw):
+    """A row the door never wrote (hand-edited, restored). It raised in the
+    read, outside the request's try, so the breaker never learned of it. Now
+    it is refused like a name outside the prefix - no key, never the shared
+    one - the log names its type and not its value, and the request goes on."""
+    sent, successes, failures = _wire(monkeypatch, peers)
+    monkeypatch.setattr(peers, "_PEER_API_KEY", "shared-key")
+    monkeypatch.setenv("PEER_KEY_7311", PROVIDER_VALUE)
+    said = _Log()
+    monkeypatch.setattr(peers, "log", said)
+    row = {**PEER, "key_env": raw}
+    assert peers.peer_key_for(row) == ""
+    out = peers.query_peer_kb(row, "q")
+    assert len(out) == 1 and len(successes) == 1 and failures == []
+    assert "X-Peer-Key" not in sent[0][0].headers
+    refused = [(lvl, line) for lvl, line in said.lines if "not a name" in line]
+    assert refused and all(lvl == "error" and type(raw).__name__ in line
+                           for lvl, line in refused)
+    assert not any(_quotes("7311", line) or "PEER_KEY_7311" in line for _, line in said.lines)
+
+
+def test_control_a_key_env_of_none_is_the_shared_key(monkeypatch):
+    monkeypatch.setattr(peers, "_PEER_API_KEY", "shared-key")
+    assert peers.peer_key_for({**PEER, "key_env": None}) == "shared-key"
+
+
 @pytest.mark.parametrize("status", [401, 403])
 def test_fix_a_refused_key_is_recorded_as_a_key_fault_naming_the_variable(monkeypatch, status):
     _, successes, failures = _wire(monkeypatch, peers, status=status,
@@ -253,6 +285,23 @@ def test_fix_a_refused_key_is_recorded_as_a_key_fault_naming_the_variable(monkey
     # A row on the shared key names the shared key.
     assert peers.query_peer_kb(PEER, "q") == []
     assert "PEER_API_KEY" in failures[1][1]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_fix_the_key_fault_names_both_sides(monkeypatch, status):
+    """A peer that does not serve this caller (serving off, or this caller out
+    of its PEER_KEYS scope) answers the same way as one that refused the key:
+    the record names the key here and the peer's settings there. A key_env
+    that is not a name is named by its type, never its value."""
+    _, _, failures = _wire(monkeypatch, peers, status=status,
+                           payload={"detail": "Invalid peer key"})
+    monkeypatch.setattr(peers, "log", _Log())
+    peers.query_peer_kb({**PEER, "key_env": "PEER_KEY_SALES"}, "q")
+    recorded = failures[0][1]
+    assert "PEER_KEY_SALES" in recorded
+    assert "PEER_KEYS" in recorded and "ECO_EXPOSE_KB" in recorded
+    peers.query_peer_kb({**PEER, "key_env": ["PEER_KEY_7311"]}, "q")
+    assert "list" in failures[1][1] and "7311" not in failures[1][1]
 
 
 # -- the registry's door ------------------------------------------------------
@@ -298,6 +347,29 @@ def test_fix_the_registry_stores_a_key_env_and_refuses_one_outside_the_prefix(
         assert _row(client, admin_headers, "ks-peer")["key_env"] == ""   # the shared key again
     finally:
         client.delete("/api/peers/ks-peer", headers=admin_headers)
+
+
+def test_fix_a_post_over_a_registered_row_keeps_its_key_unless_it_says_otherwise(
+        client, admin_headers, public_dns):
+    """A POST with a registered id replaces the row. Leaving key_env out used
+    to reset it to "", so the shared PEER_API_KEY quietly went to that peer;
+    the row's own is kept now, and an explicit "" still clears it."""
+    base = {"id": "ks-again", "name": "Re-posted peer", "url": "https://peer.example.com",
+            "current_password": OWNER_PW}
+    try:
+        r = client.post("/api/peers", headers=admin_headers,
+                        json={**base, "key_env": "PEER_KEY_SALES"})
+        assert r.status_code == 200, r.text
+        r = client.post("/api/peers", headers=admin_headers,
+                        json={**base, "name": "Renamed peer"})
+        assert r.status_code == 200, r.text
+        row = _row(client, admin_headers, "ks-again")
+        assert row["name"] == "Renamed peer" and row["key_env"] == "PEER_KEY_SALES"
+        r = client.post("/api/peers", headers=admin_headers, json={**base, "key_env": ""})
+        assert r.status_code == 200, r.text
+        assert _row(client, admin_headers, "ks-again")["key_env"] == ""
+    finally:
+        client.delete("/api/peers/ks-again", headers=admin_headers)
 
 
 def test_control_a_row_written_without_key_env_keeps_the_shared_key(

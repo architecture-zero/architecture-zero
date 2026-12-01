@@ -113,7 +113,17 @@ PEER_KEY_ENV_PREFIX = "PEER_KEY_"
 
 def peer_key_for(peer: dict) -> str:
     """The key this instance presents to `peer` - its own, or the shared one."""
-    name = (peer.get("key_env") or "").strip()
+    raw = peer.get("key_env")
+    if raw is not None and not isinstance(raw, str):
+        # A row the door never wrote (hand-edited, restored): a key_env that is
+        # not a name is refused like one outside the prefix - no key at all,
+        # never the shared one - and named by its type, never its value. It
+        # raised here before, outside the request's try, so the breaker never
+        # learned of the row.
+        log.error("peer %s has a key_env that is not a name (a %s) - refusing it",
+                  peer.get("id") or peer.get("name"), type(raw).__name__)
+        return ""
+    name = (raw or "").strip()
     if name:
         if not name.startswith(PEER_KEY_ENV_PREFIX):
             log.error("peer %s names key_env %r outside the %s prefix - refusing to read it",
@@ -121,6 +131,16 @@ def peer_key_for(peer: dict) -> str:
             return ""
         return os.getenv(name, "")
     return _PEER_API_KEY
+
+
+def _key_label(peer: dict) -> str:
+    """The variable a refused key is checked in, as the record names it: the
+    row's key_env, PEER_API_KEY for a row on the shared key, and a key_env
+    that is not a name by its type - never a value."""
+    raw = peer.get("key_env")
+    if raw is not None and not isinstance(raw, str):
+        return f"key_env (a {type(raw).__name__}, not a name)"
+    return (raw or "").strip() or "PEER_API_KEY"
 
 # A peer URL is an operator-supplied address the SERVER then fetches - the
 # textbook SSRF shape. Without this the box is a proxy into anything it can
@@ -536,10 +556,12 @@ def query_peer_kb(peer: dict, query: str, n_results: int = PEER_QUERY_N,
             # key" must not read alike. An unreachable peer is an outage, a
             # rejected one is a key that was never set or has rotated - and
             # with a key per peer, the breaker's last_error, the peer panel
-            # and the log say which variable to check.
+            # and the log say which variable to check. Both sides are named:
+            # a peer that does not serve this caller answers the same way.
             raise PeerKeyRejected(
-                f"peer rejected this instance's key (HTTP {resp.status_code}) - "
-                f"check {peer.get('key_env') or 'PEER_API_KEY'} here and PEER_KEYS on the peer")
+                f"peer rejected this instance (HTTP {resp.status_code}): the key here "
+                f"({_key_label(peer)}) is unset or wrong, or the peer does not serve this "
+                f"caller (its PEER_KEYS scope or ECO_EXPOSE_KB)")
         resp.raise_for_status()
         chunks = resp.json().get("results", [])
         if not isinstance(chunks, list):
