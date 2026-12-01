@@ -23,8 +23,9 @@ OWN = {"__init__.py", "host_contract.py"}
 # backend (az_core 1.1.0, 2026-11-29), the clock every backend reads its
 # stored timestamps from (1.3.0, 2026-11-30), and the authenticator code's
 # step check with the clock it reads (1.4.0, 2026-11-30), and the parser for
-# a numeric setting (1.5.0, 2026-11-30).
-TOOLS = {"advisory_floors.py", "scanned_images.py", "clock.py", "totp.py", "env_num.py"}
+# a numeric setting (1.5.0, 2026-11-30), and the repository-advisory scan
+# (1.7.0, 2026-11-30).
+TOOLS = {"advisory_floors.py", "scanned_images.py", "clock.py", "totp.py", "env_num.py", "repo_advisories.py"}
 
 
 def _modules():

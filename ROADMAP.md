@@ -71,6 +71,13 @@ modules and their graduation policy live in [MODULES.md](MODULES.md).
   DS-0002 is out of `.trivyignore`. The upgrade note for a data folder an
   earlier version made is the runbook's "Upgrading to a non-root backend".
   CI proves it end to end on every main push (`.github/scripts/check_nonroot.sh`).
+- ~~**Advisories published only in a package's own repository**~~ - SHIPPED
+  2026-11-30 (az-core 1.7.0): `az_core.repo_advisories` reads every pin's
+  repository advisories where they are published, so the days before one
+  reaches the global database are covered. CI runs it daily on the backend's
+  installed tree, the frontend's production tree and the extractor's packages
+  (the runbook's CI section). Its first run moved the extractor to pypdf
+  7.2.0, past fourteen repository advisories 6.21.4 sat in.
 - ~~**FastAPI and starlette onto a fixed line**~~ - SHIPPED 2026-11-22:
   fastapi 0.162.7 and starlette 1.10.0, with starlette pinned on its own
   because fastapi no longer caps it. The seven starlette findings are out of

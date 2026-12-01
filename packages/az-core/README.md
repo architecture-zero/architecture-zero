@@ -32,6 +32,15 @@ And since 1.5.0: `env_num.env_int(name, default)` and `env_float(name, default)`
 
 1.6.0 changes no module here. The release carries the extractor image whose socket opens to its group (0o660), which a backend that runs as a user of its own joins, and `check_extractor.sh` reading through it as such a user (the non-root containers, 2026-11-30). A surface takes 1.6.0 in the same commit that gives its backend that user.
 
+And since 1.7.0: `repo_advisories`, each pinned package's own repository advisories. A project can publish an advisory in its own GitHub repository days before it reaches the global database pip-audit and npm audit read, and in that window those scans pass. This reads every pin's source repository from its registry, that repository's published advisories, and fails when a pin sits in a range not accepted with a reason. Standard library only, like `scanned_images`:
+
+```
+python -m az_core.repo_advisories --installed --package-lock frontend/package-lock.json \
+    --accept-file backend/repo-advisories-accepted.txt
+```
+
+Run it in an environment that holds exactly the image's packages (`--installed` reads the transitive tree). Exit 1 is a pin in an unaccepted range, exit 2 a registry or repository it could not read (a scan that read nothing never passes). An acceptance that no longer holds a pin is named, and so is every gap: a package whose registry names no GitHub repository, or a range it cannot read. The release also carries the extractor on pypdf 7.2.0, past fourteen of pypdf's repository advisories its 6.21.4 sat in.
+
 The deploy scripts every backend runs on its build host (`wait_backend_healthy.sh`,
 `pull_bases.sh`, and since 1.2.0 `check_extractor.sh`) are not in the package:
 they are the core's `backend/scripts/`, which the core-scripts action

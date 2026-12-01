@@ -1,0 +1,23 @@
+# Repository advisories accepted, each with its reason: read by
+# `python -m az_core.repo_advisories --accept-file` (az_core 1.7.0) in the
+# daily dependency scan. Every line here has a guard in
+# tests/test_repo_advisory_acceptances.py that fails the day its reason stops
+# being true; a line without a guard fails that test too. The scan names an
+# acceptance that no longer holds a pin, so take it out when a bump lands.
+
+# pydantic 2.10.4, fixed in 2.14.0 to 2.14.2 (published 2026-10-29; the 11-24 radar):
+# multi-host URL validation, Fraction exponents, aliased fields of a TypedDict or a
+# pydantic dataclass. None of those types is in this backend.
+GHSA-955g-x97g-8mcp=no multi-host DSN type in this backend (the guard reads app/)
+GHSA-gj4f-r7mf-jjxh=no Fraction field in this backend (the guard reads app/)
+GHSA-3r8g-cqwr-jr29=no pydantic dataclass or pydantic-validated TypedDict in this backend (the guard reads app/)
+
+# anyio through 4.16.0, no fix yet (published 2026-11-19): a single PathLike command
+# to run_process() or open_process() runs through the shell. Nothing here calls either.
+GHSA-g36m-r6gw-cj73=no call to anyio run_process or open_process in this backend (the guard reads app/)
+
+# ecdsa, every version, no fix planned (CVE-2024-23342, the Minerva timing attack on
+# P-256; pip-audit's PYSEC-2026-1325, accepted in CI for the same reason). Transitive
+# via python-jose. Every token here is HS256 (or RS256 from a sign-in provider), so the
+# ECDSA paths never run.
+GHSA-wj6h-64fc-37mp=no ES* algorithm and no ecdsa import in this backend (the guard reads app/)

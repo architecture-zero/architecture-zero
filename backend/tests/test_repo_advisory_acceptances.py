@@ -1,0 +1,165 @@
+"""Every accepted repository advisory keeps its reason true (2026-11-30, az_core
+1.7.0, the fleet desk's Stage 4).
+
+The daily dependency scan reads each pinned package's own repository advisories
+(`python -m az_core.repo_advisories`) and fails on a pin in a published range,
+unless backend/repo-advisories-accepted.txt accepts the advisory with a reason.
+A reason is a claim about this code; these guards read the code for it, so an
+acceptance cannot outlive the fact it stands on. One text on all five surfaces:
+a guard for an advisory a surface does not accept still holds there, and costs
+nothing.
+
+FIX:
+  - every accepted advisory has a guard here, and every guard's claim holds
+  - pydantic's three: no multi-host DSN type, no Fraction field, no pydantic
+    dataclass or pydantic-validated TypedDict under app/
+  - anyio's: no call to run_process or open_process under app/
+  - APScheduler's: every scheduler is built on the default in-memory job store
+    (the advisory is the persistent stores' pickle.loads)
+  - ecdsa's (the Minerva timing attack, every version, no fix; pip-audit's
+    PYSEC-2026-1325): no ES* algorithm named and no ecdsa import under app/
+CONTROL:
+  - the scan reads each guarded fact the way a planted source shows it
+"""
+import ast
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+APP = ROOT / "app"
+ACCEPTED = ROOT / "repo-advisories-accepted.txt"
+
+
+def _sources():
+    return [(p, p.read_text(encoding="utf-8-sig")) for p in sorted(APP.rglob("*.py"))
+            if "__pycache__" not in p.parts]
+
+
+def _names(tree):
+    """Every name and attribute a module reads, and every name it imports."""
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name):
+            out.add(n.id)
+        elif isinstance(n, ast.Attribute):
+            out.add(n.attr)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            out.update((a.asname or a.name).split(".")[-1] for a in n.names)
+            if isinstance(n, ast.ImportFrom) and n.module:
+                out.add(n.module)
+    return out
+
+
+MULTI_HOST = {"MultiHostUrl", "PostgresDsn", "MongoDsn", "RedisDsn", "AmqpDsn", "KafkaDsn",
+              "NatsDsn", "MySQLDsn", "MariaDBDsn", "CockroachDsn", "ClickHouseDsn", "SnowflakeDsn"}
+
+
+def _uses(source, names):
+    return sorted(names & _names(ast.parse(source)))
+
+
+def _multi_host(src):
+    return _uses(src, MULTI_HOST)
+
+
+def _fraction(src):
+    return _uses(src, {"Fraction"})
+
+
+def _pydantic_dataclass_or_typeddict(src):
+    tree = ast.parse(src)
+    hits = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and n.module in ("pydantic.dataclasses",):
+            hits.append("pydantic.dataclasses")
+        if isinstance(n, ast.ImportFrom) and n.module == "pydantic" and any(a.name == "dataclasses" for a in n.names):
+            hits.append("pydantic dataclasses")
+    names = _names(tree)
+    if "TypedDict" in names and ({"TypeAdapter", "BaseModel"} & names):
+        hits.append("a TypedDict in a module that validates with pydantic")
+    return hits
+
+
+def _anyio_process(src):
+    return _uses(src, {"run_process", "open_process"})
+
+
+ES_ALGORITHMS = {"ES256", "ES256K", "ES384", "ES512"}
+
+
+def _ecdsa_path(src):
+    """An ES* algorithm named anywhere (a JWT signed or checked with ECDSA), or
+    the ecdsa package imported: the paths the Minerva timing attack needs."""
+    tree = ast.parse(src)
+    hits = sorted({n.value for n in ast.walk(tree)
+                   if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in ES_ALGORITHMS})
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import) and any(a.name.split(".")[0] == "ecdsa" for a in n.names):
+            hits.append("import ecdsa")
+        if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == "ecdsa":
+            hits.append("from ecdsa")
+    return hits
+
+
+def _persistent_jobstore(src):
+    tree = ast.parse(src)
+    hits = [n for n in ("SQLAlchemyJobStore", "RedisJobStore", "MongoDBJobStore", "add_jobstore")
+            if n in _names(tree)]
+    for n in ast.walk(tree):
+        if (isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", "")).endswith("Scheduler")
+                and any(k.arg == "jobstores" for k in n.keywords)):
+            hits.append("a scheduler built with jobstores=")
+    return hits
+
+
+GUARDS = {
+    "GHSA-955g-x97g-8mcp": ("no multi-host DSN type", _multi_host),
+    "GHSA-gj4f-r7mf-jjxh": ("no Fraction field", _fraction),
+    "GHSA-3r8g-cqwr-jr29": ("no pydantic dataclass or pydantic-validated TypedDict", _pydantic_dataclass_or_typeddict),
+    "GHSA-g36m-r6gw-cj73": ("no anyio run_process or open_process", _anyio_process),
+    "GHSA-2r6w-vc63-g3hx": ("schedulers on the in-memory job store only", _persistent_jobstore),
+    "GHSA-wj6h-64fc-37mp": ("no ECDSA: no ES* algorithm and no ecdsa import", _ecdsa_path),
+}
+
+
+def _accepted():
+    out = {}
+    for line in ACCEPTED.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            ghsa, _, reason = line.partition("=")
+            out[ghsa] = reason
+    return out
+
+
+def test_every_accepted_advisory_has_a_reason_and_a_guard():
+    accepted = _accepted()
+    assert accepted, "the acceptance file holds none: delete it, or this test is vacuous"
+    for ghsa, reason in accepted.items():
+        assert re.fullmatch(r"GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}", ghsa), ghsa
+        assert reason.strip(), "%s is accepted without a reason" % ghsa
+        assert ghsa in GUARDS, "%s is accepted with no guard in this file to keep its reason true" % ghsa
+
+
+def test_every_guarded_fact_holds_in_this_backend():
+    sources = _sources()
+    # A moved or empty app/ would pass every guard on nothing read.
+    assert len(sources) >= 20 and any(p.name == "main.py" for p, _ in sources), len(sources)
+    for ghsa, (claim, check) in GUARDS.items():
+        found = {p.relative_to(ROOT).as_posix(): hits for p, src in sources if (hits := check(src))}
+        assert found == {}, "%s's reason (%s) no longer holds: %s" % (ghsa, claim, found)
+
+
+def test_control_each_guard_sees_its_fact_in_a_planted_source():
+    assert _multi_host("from pydantic import PostgresDsn\nX: PostgresDsn\n") == ["PostgresDsn"]
+    assert _fraction("from fractions import Fraction\nclass M:\n    x: Fraction\n") == ["Fraction"]
+    assert _pydantic_dataclass_or_typeddict("from pydantic.dataclasses import dataclass\n")
+    assert _pydantic_dataclass_or_typeddict(
+        "from typing import TypedDict\nfrom pydantic import TypeAdapter\nclass T(TypedDict):\n    a: int\n")
+    assert _anyio_process("import anyio\nasync def f(p):\n    await anyio.run_process(p)\n") == ["run_process"]
+    assert _persistent_jobstore("from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore\n")
+    assert _persistent_jobstore("s = BackgroundScheduler(jobstores={'default': x})\n")
+    assert _persistent_jobstore("s = BackgroundScheduler(timezone='UTC')\n") == []
+    assert _ecdsa_path("from jose import jwt\njwt.encode(c, k, algorithm='ES256')\n") == ["ES256"]
+    assert _ecdsa_path("from ecdsa import SigningKey\n") == ["from ecdsa"]
+    assert _ecdsa_path("ALGORITHM = 'HS256'\nPAT = r'id_(?:rsa|ecdsa)'\n") == []

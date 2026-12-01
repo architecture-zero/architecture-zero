@@ -1034,6 +1034,22 @@ and static-analysis scanning (pip-audit, bandit, trivy) on every push. The
 scanners and the suite also run on a daily schedule; the secret scan and the
 residue guard do not, because they only have something to say about a diff.
 
+pip-audit reads the global advisory database, which a project's own
+repository advisory can take days to reach. The repo-advisories job (az-core
+1.7.0) reads every pin's repository advisories where they are published: the
+backend's whole installed tree with the frontend's production tree, then the
+extractor's, each in a clean environment holding what its image installs. It
+fails on a pin in a published range unless `backend/repo-advisories-accepted.txt`
+accepts that advisory with a reason, and `backend/tests/test_repo_advisory_acceptances.py`
+fails the day a reason stops being true. To run it by hand, from a checkout,
+in an environment that holds the backend's packages:
+
+```
+PYTHONPATH=packages/az-core/src python -m az_core.repo_advisories --installed \
+    --package-lock frontend/package-lock.json \
+    --accept-file backend/repo-advisories-accepted.txt
+```
+
 ## Running an evaluation
 
 POST /api/admin/evals/run: retrieval-only runs are fast and free (recall +
