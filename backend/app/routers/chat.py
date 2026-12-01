@@ -45,7 +45,7 @@ from app.history import (save_message, load_history,
 from app.jwt_auth import check_permission, require_permission, within_stored_range
 from app.logger import log, log_error
 from app.metrics import increment, record_request
-from app.peers import clip_peer_query, get_peers, query_peer_kb
+from app.peers import PEER_QUERY_N, clip_peer_query, get_peers, query_peer_kb
 from app.permissions import GUEST_LEVEL, MEMBER_LEVEL
 from app.providers import (stream_chat_events, non_stream_tool_call, supports_tools,
                            _provider_for_model, offered_providers,
@@ -1004,7 +1004,7 @@ async def _chat_answer(request: ChatRequest, req: Request, current_user: dict | 
         peer_query = peer_lane_query(request.prompt, request.history)
         loop = asyncio.get_running_loop()
         results = await asyncio.gather(
-            *[loop.run_in_executor(None, lambda p=p: query_peer_kb(p, peer_query)) for p in enabled_peers],
+            *[loop.run_in_executor(None, lambda p=p: query_peer_kb(p, peer_query, n_results=PEER_QUERY_N)) for p in enabled_peers],
             return_exceptions=True,
         )
         for peer, result in zip(enabled_peers, results):

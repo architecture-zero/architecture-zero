@@ -33,6 +33,25 @@ _CB_BACKOFF_SECONDS = env_int("PEER_CIRCUIT_BREAKER_BACKOFF", "300")
 # 12 KB; a megabyte is a ceiling, not a figure to tune toward. 0 switches it off.
 PEER_MAX_RESPONSE_BYTES = env_int("PEER_MAX_RESPONSE_BYTES", str(1024 * 1024))
 
+# How many pieces this instance asks each peer for, per question (2026-12-01):
+# the chat lane and the eval lane both ask with this name, and it is
+# query_peer_kb's default. 8 is what it always asked. query_peer_kb keeps no
+# more than it asked for, whatever a peer sends, and a peer's door bounds what
+# it will send.
+PEER_QUERY_N = env_int("PEER_QUERY_N", "8")
+
+# How long this instance waits on a peer, in seconds (2026-12-01): for the
+# connection and for each read of the answer, and twice it for the whole
+# answer (_pinned_request's deadline). 10 is what it always waited. A down
+# peer costs every peer-enabled chat this long until its breaker opens, so it
+# is the ceiling on that cost. At least 1: the HTTP client refuses a timeout
+# of 0 or less, so a lower value would boot and then fail every peer request;
+# it refuses the boot instead, by name, like a value that is not a number.
+PEER_TIMEOUT_SECONDS = env_int("PEER_TIMEOUT_SECONDS", "10")
+if PEER_TIMEOUT_SECONDS < 1:
+    raise ValueError("PEER_TIMEOUT_SECONDS must be at least 1. "
+                     "Fix it in .env (the default is 10) and restart.")
+
 # The most of a question a peer is asked, and the most of one a peer reads
 # (2026-11-16): PEER_QUERY_MAX_BYTES of its UTF-8, the head kept, cut back to a
 # whole word. A chat prompt can be 200,000 characters, and it went to every
@@ -68,6 +87,40 @@ class PeerResponseTooLarge(Exception):
 class PeerAnswerMalformed(Exception):
     """A peer answered 200 with something that is not a list of results. The
     message is written here and carries no URL."""
+
+
+class PeerKeyRejected(Exception):
+    """A peer answered 401 or 403 to the key this instance presented. The
+    message is written here: it names the variable to check, never a value
+    and never a URL."""
+
+
+# Per-peer outbound keys (2026-12-01). A peer row may name the env var that
+# holds the key THIS instance presents to THAT peer, so peers behind one hub
+# each get a distinct credential - one leaked key opens one peer's KB, never
+# all of them. The row carries the NAME, never the value: the registry lives
+# in the config table and is read by the peer panel, and a value there would
+# be a secret in a place that is listed, exported and backed up. The name is
+# bounded to this prefix so a registered row cannot point the sender at an
+# arbitrary variable - `key_env: ANTHROPIC_API_KEY` with a URL of the
+# operator's choosing would otherwise ship the provider key as an X-Peer-Key
+# header to whatever address the row names. The registry's write door refuses
+# such a name too (routers/peers.py); this read refuses it whatever wrote the
+# row. Rows without a key_env keep the shared PEER_API_KEY, so an existing
+# federation is unchanged.
+PEER_KEY_ENV_PREFIX = "PEER_KEY_"
+
+
+def peer_key_for(peer: dict) -> str:
+    """The key this instance presents to `peer` - its own, or the shared one."""
+    name = (peer.get("key_env") or "").strip()
+    if name:
+        if not name.startswith(PEER_KEY_ENV_PREFIX):
+            log.error("peer %s names key_env %r outside the %s prefix - refusing to read it",
+                      peer.get("id") or peer.get("name"), name, PEER_KEY_ENV_PREFIX)
+            return ""
+        return os.getenv(name, "")
+    return _PEER_API_KEY
 
 # A peer URL is an operator-supplied address the SERVER then fetches - the
 # textbook SSRF shape. Without this the box is a proxy into anything it can
@@ -409,10 +462,12 @@ def get_peers_with_health() -> list[dict]:
 
 # -- Query --------------------------------------------------------------------
 
-def query_peer_kb(peer: dict, query: str, n_results: int = 8, timeout: int = 10) -> list[dict]:
+def query_peer_kb(peer: dict, query: str, n_results: int = PEER_QUERY_N,
+                  timeout: int = PEER_TIMEOUT_SECONDS) -> list[dict]:
     """Query a remote peer's knowledge base directly - returns raw chunks, no
     AI call. A peer with an open circuit is skipped instantly (no network
-    call, no timeout)."""
+    call, no timeout). The count and the wait default to the host's settings
+    (PEER_QUERY_N, PEER_TIMEOUT_SECONDS); a caller may name its own."""
     peer_id = peer.get("id") or peer.get("name", peer.get("url", "?"))
     url     = peer["url"].rstrip("/")
     name    = peer.get("name", url)
@@ -436,7 +491,8 @@ def query_peer_kb(peer: dict, query: str, n_results: int = 8, timeout: int = 10)
         log.warning("Peer '%s' host does not resolve", name)
         return []
 
-    headers = {"X-Peer-Key": _PEER_API_KEY} if _PEER_API_KEY else {}
+    key = peer_key_for(peer)
+    headers = {"X-Peer-Key": key} if key else {}
     # THE QUESTION STAYS OUT OF EVERY LOG LINE AND FAILURE RECORD HERE
     # (2026-10-02). On the GET below it rides in the URL as `q`, and a failed
     # connection's message quotes that URL - so a failure records the KIND of
@@ -474,6 +530,16 @@ def query_peer_kb(peer: dict, query: str, n_results: int = 8, timeout: int = 10)
             raise _req.exceptions.HTTPError(
                 f"peer redirected ({resp.status_code}) - register the final URL",
                 response=resp)
+        if resp.status_code in (401, 403):
+            # A refused key is a configuration fault, not an empty answer
+            # (2026-12-01, with the per-peer keys): "no results" and "wrong
+            # key" must not read alike. An unreachable peer is an outage, a
+            # rejected one is a key that was never set or has rotated - and
+            # with a key per peer, the breaker's last_error, the peer panel
+            # and the log say which variable to check.
+            raise PeerKeyRejected(
+                f"peer rejected this instance's key (HTTP {resp.status_code}) - "
+                f"check {peer.get('key_env') or 'PEER_API_KEY'} here and PEER_KEYS on the peer")
         resp.raise_for_status()
         chunks = resp.json().get("results", [])
         if not isinstance(chunks, list):
@@ -504,6 +570,12 @@ def query_peer_kb(peer: dict, query: str, n_results: int = 8, timeout: int = 10)
         status = getattr(exc.response, "status_code", "?")
         _record_failure(peer_id, f"HTTP {status}")
         log.warning("Peer '%s' HTTP %s", name, status)
+        return []
+    except PeerKeyRejected as exc:
+        # This module's own sentence: a status and a variable's name.
+        what = str(exc)[:300]
+        _record_failure(peer_id, what)
+        log.warning("Peer '%s' %s", name, what)
         return []
     except Exception as exc:
         # Messages this module wrote itself carry no URL; anything else is

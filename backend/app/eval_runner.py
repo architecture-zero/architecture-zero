@@ -434,7 +434,7 @@ def _peer_pieces(query: str, as_level) -> list[dict]:
     run is the Owner's measurement, not visitor traffic, and counting it
     would spend real visitors' daily cap."""
     from app import peer_boundary
-    from app.peers import get_peers, query_peer_kb
+    from app.peers import PEER_QUERY_N, get_peers, query_peer_kb
     from app.permissions import GUEST_LEVEL, OWNER_LEVEL
     from app.rerank import rerank
     from app.routers.chat import PEER_CONSUME_MIN_LEVEL
@@ -451,7 +451,7 @@ def _peer_pieces(query: str, as_level) -> list[dict]:
     sent: list[dict] = []
     for p in peers:
         try:
-            result = query_peer_kb(p, query)
+            result = query_peer_kb(p, query, n_results=PEER_QUERY_N)
         except Exception as e:
             log("eval_peer_query_failed", peer=p.get("name"), error=str(e)[:200])
             continue

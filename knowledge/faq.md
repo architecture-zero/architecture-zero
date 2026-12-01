@@ -101,6 +101,10 @@ opt-in (ECO_EXPOSE_KB plus per-peer keys, each scoped `public`, `all`, or
 `owner` - rungs on the same clearance ladder retrieval uses, so `all`
 stops below the Owner-only departments and reaching those takes `owner`). A down peer is skipped by a circuit breaker instead of
 stalling every chat, and per-peer health is visible at /api/peers/status.
+Each peer is asked for PEER_QUERY_N pieces (8 by default) and waited on for
+PEER_TIMEOUT_SECONDS (10). The key your instance sends a peer is
+PEER_API_KEY, or the PEER_KEY_ variable that peer's row names (`key_env`),
+so each peer can hold its own key; a name without that prefix is refused.
 
 Guests do not reach the peers by default: PEER_CONSUME_MIN_LEVEL keeps
 peer content for members and above. Lowering it to 0 is not enough on its

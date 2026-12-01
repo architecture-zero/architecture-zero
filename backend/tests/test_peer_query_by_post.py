@@ -114,7 +114,9 @@ def test_fix_no_other_refusal_falls_back(monkeypatch, recorders, status):
     assert peers.query_peer_kb(PEER, "q") == []
     assert [r.method for _, r in sent] == ["POST"]
     successes, failures = recorders
-    assert successes == [] and failures == [("p1", f"HTTP {status}")]
+    # The status is in the record; a 401 or 403 is named as a key fault since
+    # 2026-12-01 (the per-peer keys).
+    assert successes == [] and len(failures) == 1 and f"HTTP {status}" in failures[0][1]
 
 
 def test_fix_a_timeout_does_not_fall_back(monkeypatch, recorders):
