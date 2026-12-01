@@ -163,6 +163,20 @@ def _model_list_offline():
 
 patch("az_core.model_catalog._fetch_list", side_effect=_model_list_offline).start()
 
+
+def pytest_configure(config):
+    # chromadb's own `model_fields` read (chromadb/types.py), deprecated since pydantic
+    # 2.11 and still working in 2.x, printed thousands of lines a run once pydantic
+    # 2.14.2 landed: the only warning the suite printed, so a new one drowned in it.
+    # Quiet for that module alone (anchored); the same warning from anywhere else, the
+    # app included, still prints. It goes when the vector store's upgrade removes the
+    # read. Pinned by test_warning_filters.py.
+    config.addinivalue_line(
+        "filterwarnings",
+        r"ignore::pydantic.warnings.PydanticDeprecatedSince211:chromadb\.types\Z",
+    )
+
+
 _ADMIN = {"username": "testadmin", "password": "AdminPass1"}
 
 

@@ -24,7 +24,7 @@ name: Image Scan
 
 on:
   schedule:
-    - cron: "41 9 * * 1"   # Mondays ~02:41 PT, off the top of the hour where scheduled runs queue
+    - cron: "41 9 * * 1"   # Mondays 09:41 UTC (01:41 PST, 02:41 PDT), off the top of the hour where scheduled runs queue
   workflow_dispatch:       # and on demand, from the Actions tab
 
 permissions:
