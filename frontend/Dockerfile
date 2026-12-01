@@ -24,12 +24,15 @@ RUN npm run build
 # whatever image of that name the build host pulled last, and a host that
 # never pulls again keeps building on it. A stable branch ends when the
 # next is cut (about once a year): check nginx.org when you touch this.
-# NGINX's own unprivileged build of the same branch (2026-11-30, trivy's
-# DS-0002): it runs as the nginx user (uid 101), keeps its pid and temp files
-# in /tmp, and its entrypoint scripts skip what only root could do. This
-# server listens on 5173, which needs no privilege.
-FROM nginxinc/nginx-unprivileged:1.30-alpine
-# The two build steps below need root; the image runs as nginx again after.
+# It runs as the nginx user (uid 101), never root (2026-11-30, trivy's
+# DS-0002). The official image made unprivileged here, the way NGINX's own
+# unprivileged build does it (the steps below): that build was used for a day
+# and dropped, because its tag had not been rebuilt since 2026-10-19 (nginx
+# 1.30.6) while the official stable shipped 1.30.7 and 1.30.8 with fixes
+# (the weekly image scan, 2026-11-30). This server listens on 5173, which
+# needs no privilege.
+FROM nginx:1.30-alpine
+# The build steps below run as root; the image runs as nginx after them.
 USER root
 # The base image's own packages, patched. The tag is rebuilt upstream on its
 # own schedule, so an Alpine security fix released since its last rebuild is
@@ -37,6 +40,17 @@ USER root
 # 2026-11-21). The build stage above needs no such line: nothing from it but
 # the bundle reaches this image.
 RUN apk upgrade --no-cache
+# Unprivileged, as nginxinc/nginx-unprivileged does it: no user directive (a
+# non-root master cannot switch users), the pid and the temp files in /tmp,
+# and the nginx user owns the cache and the config, which the image's
+# entrypoint scripts write to.
+RUN sed -i '/^user /d' /etc/nginx/nginx.conf \
+    && sed -i -E 's,^pid[[:space:]]+[^;]+;,pid        /tmp/nginx.pid;,' /etc/nginx/nginx.conf \
+    && printf '%s\n' 'proxy_temp_path /tmp/proxy_temp;' 'client_body_temp_path /tmp/client_temp;' \
+       'fastcgi_temp_path /tmp/fastcgi_temp;' 'uwsgi_temp_path /tmp/uwsgi_temp;' 'scgi_temp_path /tmp/scgi_temp;' \
+       > /etc/nginx/conf.d/00-unprivileged-temp.conf \
+    && chown -R nginx:root /var/cache/nginx /etc/nginx \
+    && chmod -R g+w /var/cache/nginx /etc/nginx
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 # The shared /api proxy directives, included by both API locations. Not a

@@ -66,8 +66,11 @@ modules and their graduation policy live in [MODULES.md](MODULES.md).
 - ~~**Non-root containers**~~ - SHIPPED 2026-11-30: the backend runs as a
   user built from `APP_UID` / `APP_GID` (10001 by default; a host whose data
   folder belongs to another account builds with that account's ids), owning
-  the folders the image writes; the frontend runs on NGINX's unprivileged
-  image; the extractor's socket opens to its group, which the backend joins.
+  the folders the image writes; the frontend runs the official stable nginx
+  as its nginx user, made unprivileged in the Dockerfile the way NGINX's own
+  unprivileged image does it (that image's tag had stopped following the
+  stable branch's fixes, so it was the base for a day only); the extractor's
+  socket opens to its group, which the backend joins.
   DS-0002 is out of `.trivyignore`. The upgrade note for a data folder an
   earlier version made is the runbook's "Upgrading to a non-root backend".
   CI proves it end to end on every main push (`.github/scripts/check_nonroot.sh`).
