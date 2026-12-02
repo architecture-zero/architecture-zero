@@ -189,8 +189,8 @@ services:
     environment:
       POSTGRES_DB: az_vectors
       # VECTOR_DB_PASSWORD (.env) is the backend role's password, and the
-      # superuser's only while the first start runs: vectordb/initdb/ makes
-      # the role and then takes the superuser's password away, so the
+      # superuser's only while the first start runs: vectordb/initdb/ takes
+      # the superuser's password away first and then makes the role, so the
       # superuser signs in only from inside this container. Unset, the
       # image refuses to make a database at all, and the backend, which waits
       # for this service to be healthy, never starts: there is no default.
