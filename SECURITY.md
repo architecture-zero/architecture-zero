@@ -120,18 +120,43 @@ the shell's own Windows variables, home, locale and temp directories), never
 the server's own, so a command cannot print the server's keys; a variable of
 the server's that reaches a command is in scope.
 
-**Keep the vector store embedded.** `database.py` builds a
-`chromadb.PersistentClient` in-process. Three CVEs against chromadb
-(CVE-2026-45830, -45831, -45833 - two at 8.8, one remote code execution via
-`trust_remote_code` on a collection-update route) affect every released version
-from 0.4.17 through 1.5.9, so there is nothing to upgrade to. All three
-describe the chroma **server**: its HTTP `/api/v2/tenants` routes, its
-authorization provider, its tenant model. None of it exists in this process,
-which is the only reason those findings are not live here. Swapping in an
-`HttpClient` or standing up a chroma server turns all three on, and no
-dependency bump will turn them back off.
-`backend/tests/test_chroma_embedded_only.py` fails the build if the code drifts
-that way, so you will find out at CI rather than in an advisory.
+**The vector store's database.** Every document's text, metadata and vector
+live in Postgres with the pgvector extension: the `vectordb` service in
+`docker-compose.yml` (since 2026-12-01; an embedded chromadb before, whose three
+unfixable CVEs, CVE-2026-45830, -45831 and -45833, left with it). As shipped:
+
+- It publishes no port. It sits on a network of its own (`vectors`, internal:
+  no route out) that only the backend joins, so neither the host nor the
+  frontend container can reach it.
+- `VECTOR_DB_PASSWORD` is required and has no default: unset, the database is
+  never made and the backend never starts. It is passed to the driver apart
+  from the connection URL, and no log line carries it. Only the backend and
+  the database containers receive it; the frontend container is given its
+  three display settings and nothing else from `.env`.
+- The backend signs in as `az_app`, a role that is not a superuser, cannot
+  create databases or roles, and owns one schema, its own. A query that went
+  wrong reaches the vector tables and nothing else - not `COPY ... TO PROGRAM`,
+  not another database. Every value the store sends is a bound parameter,
+  collection names are checked against a fixed rule and filter keys against a
+  fixed pattern before any SQL is built (`packages/az-core/src/az_core/vector_store.py`).
+- The superuser has no password after the first start
+  (`vectordb/initdb/10-app-role.sql`, its first statement), so it signs in
+  only from inside the database's own container, never over the network. The
+  database reads healthy only while the backend's role signs in over the
+  network with `VECTOR_DB_PASSWORD` and no superuser has a password, and the
+  backend does not start until it does.
+- A backup archive holds the whole corpus as `vector-store.sql`, a dump of
+  the store, beside the application database it always held. Treat archives
+  as you would the databases themselves: encrypt any copy that leaves the
+  machine.
+
+Pointing `VECTOR_DATABASE_URL` at a Postgres of your own is supported; reach
+one on another host with `sslmode=verify-full`. Giving the backend a superuser
+there, publishing that database's port, or reaching it without TLS gives up
+the containment above, and is a deployment choice rather than a finding
+against this code. A way for a caller of the API to run SQL of their own
+through the store, or to read another department's rows through a filter, is
+in scope.
 
 ## A note on what "secure" means here
 

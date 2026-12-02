@@ -330,16 +330,19 @@ reason:
   names each one that failed and why. Every collection failing usually
   means EMBED_MODEL changed after the documents were indexed: the new
   model's vectors are a different width. Set it back, or re-ingest under the
-  new one. One collection failing while the others search is that index:
-  rebuild it with the runbook's force-rebuild lever.
+  new one. One collection failing while the others search holds vectors of
+  another width than the rest (it was filled under another model): delete
+  and re-ingest its sources.
 - `vector_store_unreadable` - the vector store itself could not be read;
   see the next section.
 - `vector_store_empty` - the store holds no documents while KNOWLEDGE_DIR
   holds files to serve (or the deployment declared its corpus is never
-  empty): check that the data volume is mounted where CHROMA_PATH points,
-  and read the backend log's `startup_sync_errors` lines - a failing embed
-  service leaves the store empty too. Then re-ingest. On a first boot it
-  shows until the startup sync has indexed the first document.
+  empty): check that the backend reaches the vector database it was
+  indexed into (`VECTOR_DATABASE_URL`; a new or emptied `vectordb_data`
+  volume is an empty store), and read the backend log's
+  `startup_sync_errors` lines - a failing embed service leaves the store
+  empty too. Then re-ingest. On a first boot it shows until the startup sync
+  has indexed the first document.
 - `stale` - no check has finished for more than two intervals of
   SELF_CHECK_INTERVAL_SECONDS plus a minute (660 seconds at the default).
   The backend log's `self_check` lines show whether the timer is running.
@@ -376,15 +379,26 @@ cannot count its own restarts, so a crash loop would go unseen. The boot's
 `boot_unrecorded` log line names the directory. Fix the volume's
 permissions or free space, then restart once; the next boot reads `ok`.
 
+## The backend logs vector_store_unreachable
+
+The backend could not sign in to the vector store's database at boot, and
+every search and every ingest fails until it can. Check, in order:
+`docker compose ps vectordb` shows it running and healthy;
+`VECTOR_DB_PASSWORD` in `.env` is set and is the password the database was
+first started with (the database keeps that one - the runbook's "The vector
+store" says how to change it); and `VECTOR_DATABASE_URL`, if you set it,
+names a database the backend can reach. The log line carries the driver's
+own reason, never the password.
+
 ## Vectors disappeared after a crash or power loss
 
-The vector index persists on a write threshold, not on close - a hard kill
-can lose vectors written since the last flush while the document metadata
-survives. A graceful stop flushes automatically. After a hard kill, the
-startup sync detects sources whose indexed chunk count no longer matches
-the file and re-ingests exactly the missing chunks. If a collection
-refuses searches entirely after a crash, delete and re-ingest its sources
-- the content-addressed ingest rebuilds only what is missing.
+Since 2026-12-01 the vector store is Postgres: a document's text, metadata
+and vector are one row, committed when the write returns, so a hard kill
+loses at most the write that was in flight, never vectors whose metadata
+survived. (The embedded store before it flushed vectors on a threshold and
+could lose them in a crash; that is what this section used to be about.) If
+a source is missing after a crash, the startup sync sees its indexed chunk
+count fall short of the file and re-ingests exactly the missing chunks.
 
 ## Building the frontend fails: "Cannot find module @rollup/rollup-win32-x64-msvc"
 

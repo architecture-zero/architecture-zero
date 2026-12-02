@@ -132,8 +132,9 @@ becomes a clean retrievable unit.
 ## Where does my data live?
 
 On your infrastructure, full stop. Documents, embeddings, chat history,
-users, and evaluation results all live in the instance's own database and
-vector store on the host you deploy. The only egress is what you configure:
+users, and evaluation results all live in the instance's own databases on
+the host you deploy - the application database, and the vector store
+(Postgres with pgvector) beside it. The only egress is what you configure:
 calls to a cloud model provider you keyed, peers you registered, and - only
 if the operator explicitly sets the host-level latch - a hosted reranking
 API. No latch, no third-party rerank egress, regardless of any config flip.

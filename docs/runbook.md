@@ -21,7 +21,11 @@ override was added; the README carries the same note).
    (`python -c "import secrets; print(secrets.token_urlsafe(48))"`).
    Auth fails closed on the placeholder - the backend will not boot on the
    default value, whether or not ENABLE_AUTH is on. The guard runs at import
-   and never consults that flag.
+   and never consults that flag. Set VECTOR_DB_PASSWORD too
+   (`python -c "import secrets; print(secrets.token_urlsafe(32))"`): it is
+   the vector store's password, it has no default, and without it the
+   `vectordb` service never makes its database and the backend, which waits
+   for it, never starts ("The vector store", below).
 3. `docker compose up -d --build` (the first build downloads and bakes the
    reranker models into the image).
    The backend's port is published on loopback only, so the `localhost:8000`
@@ -73,6 +77,7 @@ override was added; the README carries the same note).
 
 ## Updating
 
+    docker compose exec -T backend python /app/scripts/backup_cron.py
     docker compose stop
     sudo cp -a backend/data ../data-before-update-$(date +%Y%m%d-%H%M%S)
     git pull
@@ -86,12 +91,19 @@ the name is not decoration: `cp -a` into a directory that already exists puts
 the copy INSIDE it, so a name that can repeat - a fixed one, or a date alone
 on a day you update twice - is right once and wrong the next time.)
 
-Stop first, and copy before you pull. The copy is the only way back - see
+Back up, stop, and copy before you pull. The vector store is not in
+`backend/data/` (it is the `vectordb` service's own volume, which an update
+does not touch), so the first line takes a backup archive, which carries it
+as a dump, into `backend/data/backups/` (Backups, below); the copy then holds
+that archive with everything else. The copy is the only way back - see
 "Going back" below - and it is only whole while nothing is writing: the
-application database runs in WAL mode (its newest commits sit in the -wal file
-until a checkpoint), the vector store's database does not, and the vector
-index flushes its tail on a graceful stop. Keep `JWT_SECRET_KEY` as it is in `.env`; it is also the key the secrets
-in the database are encrypted under.
+application database runs in WAL mode (its newest commits sit in the -wal
+file until a checkpoint). Keep `JWT_SECRET_KEY` as it is in `.env`; it is also
+the key the secrets in the database are encrypted under. Keep
+`VECTOR_DB_PASSWORD` as it is too: the database keeps the password it was
+first started with. The first update to a version with the Postgres vector
+store (2026-12-01) needs one line more, set before the `up`: "The vector
+store", below.
 
 `pull_bases.sh` pulls each base image the Dockerfiles name (python, node,
 nginx) before the build. Docker builds on the copy of a base this host pulled
@@ -458,7 +470,9 @@ The way back is the copy:
 The rehearsal ran that too, and every reading matched the one taken before
 the update. Whatever was written after the update goes with it. The checkout
 is left on the tag, not on a branch: `git checkout main` before the next
-update, or `git pull` has nothing to pull into.
+update, or `git pull` has nothing to pull into. Since 2026-12-01 the vector
+store is not in that copy: load the dump from the archive the update's first
+line took, as "Restoring a backup" does, if the newer version changed it.
 
 If you did not take the copy: since 2026-10-02 the first boot that would
 convert anything an older version cannot read takes a copy of the database
@@ -499,10 +513,13 @@ record re-embeds nothing.
 ## Stopping safely
 
 `docker compose stop` (or down). The compose file sets stop_grace_period
-to 45s ON PURPOSE: uvicorn drains connections and the shutdown hook
-flushes the vector index's unpersisted tail. Do not shorten it - a kill
-that beats the flush can lose recently written vectors (the startup
-completeness check will re-ingest them, but a graceful stop is free).
+to 45s ON PURPOSE: uvicorn drains connections, so an answer still streaming
+is let finish rather than cut, and the shutdown hook closes the vector
+store's connections. Nothing is waiting to be written: every write to the
+vector store is committed when it returns (until 2026-12-01 the hook also
+flushed the embedded store's unwritten vectors, and a kill that beat it lost
+them). `docker compose down` keeps the vector store's volume; only
+`down -v` deletes it, and with it every document's vectors.
 
 ## Red-teaming the injection defense
 
@@ -544,50 +561,70 @@ is a config row, not an admin-tab setting:
 If you turn it off, or change the rule's wording, run the probe both ways and
 compare before you keep the change.
 
-## Index maintenance
+## The vector store
 
-Every boot runs a short, embed-free pass over the vector store before the
-ingest syncs. It clears debris that deleting a collection leaves behind, and it
-finds records whose metadata outlived their vector - the silent failure mode
-here, because an unclean stop can lose vectors written since the last flush
-while the sqlite metadata survives, and the ingest skip-check counts a dead
-record as present. Dead records are dropped and their sources are queued for
-re-embedding on the same boot. Look for `chroma_maintenance` in the log; it
-reports every boot, including the boots where it found nothing.
+Every document's text, metadata and vector live in Postgres with the
+pgvector extension: the `vectordb` service, its data in the `vectordb_data`
+volume (since 2026-12-01; an embedded chromadb in `backend/data/` before).
+It publishes no port and is on a network only the backend joins. The
+backend signs in as `az_app`, a role the database's first start makes
+(`vectordb/initdb/10-app-role.sql`): not a superuser, owner of one schema,
+its password VECTOR_DB_PASSWORD. The superuser has no password after that
+first start, so it signs in only from inside the container:
 
-The API serves while this pass runs. Its read of a healthy collection holds no
-write up. When it finds something to act on, it takes the store write lock,
-reads that collection again and acts on the second read, so a document added
-while the pass runs is kept, and writes wait for that one collection until it
-is done.
+    docker compose exec vectordb psql -U postgres -d az_vectors
 
-`params_drift` in that line means a collection's index parameters differ from
-the current target. The instance will NOT act on it: adopting new parameters
-means dropping and re-adding a healthy collection, and the only copy of its
-records lives in memory until the re-add finishes. It is reported so you can
-decide.
+**At boot** the backend reads the store once, before the ingest syncs: it
+makes the store's tables if they are missing and logs `vector_store` with
+each collection's record count and vector width, every boot, the clean ones
+included. `vector_store_unreachable` instead means it could not sign in;
+every search and ingest fails until it can (the troubleshooting guide has
+the checks). There is no maintenance pass any more: a record's text,
+metadata and vector are one row, written in one transaction, so a record
+cannot outlive its vector, a deleted collection takes its rows with it, and
+there is no index to rebuild. The search is exact - every row of a
+collection is compared - so there are no index parameters to tune either.
 
-**The force-rebuild lever.** Write a JSON list of collection names to
-`backend/data/force-rebuild.json` and restart once:
+**Changing the password.** The database keeps the password it was first
+started with; VECTOR_DB_PASSWORD only sets it on that first start. To change
+it, set the new one on the role, then in `.env`, then recreate both:
 
-    echo '["knowledge_base"]' > backend/data/force-rebuild.json
+    docker compose exec vectordb psql -U postgres -d az_vectors -c "\password az_app"
+    # set VECTOR_DB_PASSWORD=<the new one> in .env, then
+    docker compose up -d backend vectordb
 
-Any editor will do - the file just has to hold that JSON, in UTF-8. On Windows
-write it from an editor rather than with PowerShell's `>`, which produces
-UTF-16 and will not parse.
+`\password` asks for the new one and sends the server only its hash, so the
+password is in no shell history and no database log (an `ALTER ROLE ...
+PASSWORD '...'` that failed would be written to the log whole). Until both
+are recreated the database reads unhealthy - its health check signs in as the
+backend does - and that is the sign the two disagree.
 
-The next boot rebuilds exactly those collections and deletes the file, so it
-fires once even if that boot dies - which is what makes it usable during a
-restart loop. It is the cure for write-side index corruption, which has no safe
-in-process probe: an index can crash the process natively on the first write of
-every boot while every read-side check stays green. A name that matches no
-collection is logged as an error rather than ignored.
+**A Postgres of your own.** Set VECTOR_DATABASE_URL to it (the password
+apart, in VECTOR_DB_PASSWORD) and drop the `vectordb` service. A superuser
+runs `CREATE EXTENSION vector` there once; the backend's role needs a schema
+it owns and nothing more, and makes its own tables.
 
-**Back up first** (`POST /api/admin/backup`, or copy `backend/data/` with the
-container stopped). A rebuild exports a collection to memory, drops it, and
-re-adds it. Documents that came from files on disk can always be re-ingested;
-**uploaded documents have no copy outside the index**, so if a rebuild is
-interrupted they are gone.
+**The image.** `vectordb/Dockerfile` builds it from the pgvector image
+pinned by digest (Postgres 18 with pgvector), its operating-system packages
+patched at build with Postgres itself held at the pinned version, and the
+first-start script inside; `pull_bases.sh` pulls that base before an update
+builds it, as it does the others. A bump within Postgres 18 is a new digest
+there and a rebuild. A move to another Postgres MAJOR version cannot reuse
+the volume: take a backup, start the new version on an empty volume, and
+load the archive's `vector-store.sql` as a restore does.
+
+**Upgrading from the embedded store** (a deployment that ran before
+2026-12-01). Before the first `up` on this version, add VECTOR_DB_PASSWORD
+to `.env`, or the backend never starts. The first boot finds an empty store
+and indexes again everything that comes from a file - the `knowledge/`
+folder, the operator docs, the help pages and the system records - so those
+answer as before once the boot's syncs finish (the embed service has to be
+reachable for that, as for any ingest). Documents that came from no file -
+uploads through the Knowledge Base tab and `POST /api/ingest` - are in the
+old store's files only, which this version does not read: upload them again.
+The old files stay in `backend/data/` (`chroma.sqlite3` and its folders),
+untouched and still carried by every backup, until you delete them; a tool
+that moves their records into the new store is on the roadmap.
 
 ## The extractor service
 
@@ -655,13 +692,14 @@ job is queued. An upload whose content is withheld is still refused in the
 response, never silently accepted and quarantined later. Only chunking,
 embedding and the index diff move to the worker.
 
-**The worker is in-process, and that is deliberate.** The vector store is
-embedded rather than a server, so a worker in a separate container would be a
-second process writing one HNSW index with no cross-process locking - the same
-class of loss the grace period under "Stopping safely" exists to avoid. It
-would also invalidate only its own copy of the in-memory lexical index, leaving
-this process serving a stale BM25 half on every hybrid search. One process
-avoids both. The cost is that ingestion scales to one machine.
+**The worker is in-process, and that is deliberate.** A worker in a
+separate container would invalidate only its own copy of the in-memory
+lexical index, leaving this process serving a stale BM25 half on every hybrid
+search. One process avoids that. (Until 2026-12-01 the vector store was
+embedded too, and a second process writing its one HNSW index with no
+cross-process locking was the larger reason; the store is Postgres now, which
+any number of processes write safely.) The cost is that ingestion scales to
+one machine.
 
 **Bounds.** One worker thread, so queued documents index serially - the point is
 getting the work off the request path, not doing more of it at once.
@@ -678,24 +716,30 @@ the chunks that did land are skipped rather than embedded a second time.
 
 ## Backups
 
-Everything stateful lives in `backend/data/` (SQLite databases, the chroma
-vector index, ingest state). Two mechanisms:
+State lives in two places: `backend/data/` (SQLite databases, ingest
+state, the archives) and the vector store's database (every document's
+text, metadata and vector; the `vectordb_data` volume). An archive carries
+both. Two mechanisms:
 - On-demand: POST /api/admin/backup (Owner) writes a snapshot archive under
   `backend/data/backups/` - SQLite is snapshotted via the backup API, safe
-  against live writers; retention prunes old archives. The vector index's
-  files are plain copies, taken after the route flushes the index's unwritten
-  tail to disk - which narrows the window in which a live write leaves them
-  behind the database, but does not close it.
+  against live writers, and the vector store is dumped into the archive as
+  `vector-store.sql` from one consistent snapshot of the database, so a write
+  landing while it runs is wholly in it or wholly out. Retention prunes old
+  archives.
 - Scheduled: run `scripts/backup_cron.py` INSIDE the container from a host
   cron - `docker compose exec -T backend python /app/scripts/backup_cron.py`.
-  It runs the same code as the button and writes `backup-status.json`, but in
-  a process of its own, which cannot reach the serving process's unwritten
-  tail: its `backup_chroma_flush` log line says `skipped`, and its vector
-  files can lag the database by that tail - the condition the boot's index
-  maintenance pass (above) looks for after a restore.
+  It runs the same code as the button and writes `backup-status.json`, in a
+  process of its own, which reads the same database the serving process
+  writes, so its archive is as whole as the button's.
   It runs in-container on purpose: the endpoint is Owner-gated and the only
   credential this platform issues expires in 30 minutes, so a nightly curl
   would work once and 401 every night after.
+
+A backup whose vector store cannot be read is not a backup: the archive of
+the rest is still written (every SQLite file in it is worth keeping), but
+the route answers 503 naming it, the log says `backup_incomplete`, it is not
+recorded as the last backup, no older archive is pruned for it, and the
+scheduled job records a failed run - so `/api/backup-status` alarms.
 
 GET /api/backup-status is an unauthenticated probe that returns 503 when
 backups are missing, stale, or failed - point an uptime monitor at it so a
@@ -723,7 +767,24 @@ takes both. Copy archives off the machine.
     sudo tar -xzf "$aside"/backups/az_backup_<timestamp>.tar.gz -C backend/data
     printf '{"restored_at": "%s", "archive": "%s"}\n' "$(date -u +%FT%TZ)" "az_backup_<timestamp>.tar.gz" | sudo tee backend/data/restored.json >/dev/null
     sudo chown -R "$(stat -c '%u:%g' "$aside")" backend/data
+    docker compose up -d vectordb
+    docker compose exec -T vectordb psql -U az_app -d az_vectors < backend/data/vector-store.sql
     docker compose up -d
+
+**Put the vector store back before the backend starts** (the two `vectordb`
+lines). The archive's `vector-store.sql` is a psql script: in one
+transaction it makes the store's tables if they are missing, empties them,
+and loads every collection and record the archive holds, so the store
+matches the archive and nothing written since survives. It runs as the
+backend's own role (`az_app`, over the database container's socket, which
+needs no password there), so the tables stay that role's. A failure stops
+the script and changes nothing (`ON_ERROR_STOP`, one transaction). psql runs
+whatever the file says, so restore only an archive you trust, as you would
+only put back a database you trust: one that came from this backup and was
+kept where nobody else could change it. An archive
+taken before 2026-12-01 has no `vector-store.sql`: its documents are in the
+embedded store's files, which this version does not read ("The vector
+store", below, says what happens to them).
 
 **Hand the restored folder back before the restart** (the `chown` line). The
 unpack ran as root, and the backend runs as a user of its own: it could not
@@ -744,7 +805,8 @@ and the next boot tries again, with an ERROR line saying so; and an ERROR
 `restore_flag_not_removed` means the file could not be deleted - remove it by
 hand, or every boot signs everyone out again. Any way of putting a database
 back - one file from an archive, a Postgres dump loaded with `psql` - takes
-the same file before the restart. (`packages/az-core/src/az_core/restore_flag.py`.)
+the same file before the restart. (Loading `vector-store.sql` alone puts back
+documents, not sessions, and needs no flag.) (`packages/az-core/src/az_core/restore_flag.py`.)
 
 An archive unpacks straight into an empty `backend/data/`. The old directory
 is set aside rather than deleted: it holds the other archives, and it is the
@@ -970,7 +1032,8 @@ store is empty - below).
 is restarted by Docker still answers between deaths, so liveness - and
 readiness, whose lane check passes again within seconds of each boot - read
 fine while the product keeps falling over. The backend's first startup hook,
-ahead of the startup sync and the index maintenance a sick index dies in,
+ahead of the startup sync and the vector store's boot read (where the
+embedded index of 2026-08 died),
 stamps each boot into `boot-history.json` in the data directory
 (`BOOT_HISTORY_DIR`, default `BACKUP_STATUS_DIR`, default `/app/data` - the
 `backend/data` volume; the last 50 boots are kept). Readiness counts the
@@ -1017,7 +1080,7 @@ python -m venv .venv
 .venv/bin/pip install --no-deps -e packages/az-core            # the shared modules, from source
 cd backend && ../.venv/bin/python -m pytest tests -q           # Windows: ..\.venv\Scripts\python
 ```
-The suite mocks the vector store and embedder - it needs no Ollama, no
+The suite stands in for the vector store and embedder - it needs no Ollama, no
 network, and no API keys. It also stands in for the extractor service
 (tests/extractor_stub.py); the service has a suite of its own, which needs
 Linux for its limits and socket (Windows runs the parse tests and skips the
@@ -1130,7 +1193,11 @@ script costs one API call per sampled file.
 
 ## Where things live
 
-- `backend/data/` - all persistent state (the only directory to back up)
+- `backend/data/` - the backend's persistent state: SQLite databases,
+  ingest state and the backup archives
+- the `vectordb_data` volume - the vector store (Postgres); a backup archive
+  carries it as `vector-store.sql`
+- `vectordb/` - the vector database's image and its first-start script
 - `extractor/` - the locked box PDF and Word files are parsed in; it holds
   no state (its one volume, `extractor_socket`, carries only the socket)
 - `knowledge/` - the corpus (edit or add files; the watcher live-ingests)

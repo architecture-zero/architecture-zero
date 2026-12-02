@@ -34,7 +34,7 @@ ollama pull qwen3:8b                  # optional, for local inference
 
 git clone https://github.com/architecture-zero/architecture-zero
 cd architecture-zero
-cp .env.example .env                  # set JWT_SECRET_KEY - it refuses to boot on the placeholder
+cp .env.example .env                  # set JWT_SECRET_KEY and VECTOR_DB_PASSWORD
 docker compose up -d --build
 ```
 
@@ -55,13 +55,24 @@ cd frontend
 npm ci && npm run test && npx tsc --noEmit && npm run build
 ```
 
-One thing that will confuse you if nobody says it: chromadb's native stack can
-crash the **interpreter** at teardown on Linux - SIGSEGV on 3.12, SIGABRT on
-3.11 - *after* the session completed and every test passed. A fully green
-summary, then exit 139 or 134. CI treats the junit report as the truth and
-accepts a teardown crash only when that report exists and shows zero failures
-and zero errors. If you see it locally, check the report before you start
-debugging your change.
+The suite stands in for the vector store and the embedder, so it needs no
+network and no keys. The tests whose point is what the store actually holds
+(metadata that merges, a filter that matches, a row that survives a failed
+write, a backup that restores) run against a real Postgres with pgvector when
+`AZ_TEST_VECTOR_DATABASE_URL` names one, and skip without it. A throwaway
+one, the image the compose file pins (copy its `image:` line):
+
+```bash
+docker run -d --rm --name az-pgvector-test -p 127.0.0.1:55432:5432 \
+  -e POSTGRES_PASSWORD=<any> <the compose file's pgvector image>
+export AZ_TEST_VECTOR_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/postgres
+export AZ_TEST_VECTOR_DB_PASSWORD=<the same>
+python -m pytest tests -q                       # and packages/az-core/tests
+docker rm -f az-pgvector-test
+```
+
+CI starts one for every run and sets `AZ_TEST_REQUIRE_VECTOR_DB=1`, so there
+a missing database fails the run instead of skipping those tests.
 
 ## What CI runs
 
@@ -74,7 +85,7 @@ Eight jobs, all of which must pass:
 | pip-audit | Dependency CVEs. Findings that cannot be fixed are answered in the workflow's `ignore-vulns` block, each with its reasoning and what would retire it, rather than muted. |
 | bandit | SAST over `backend/app` at medium severity and confidence. |
 | trivy | Vulnerabilities, secrets and misconfiguration across the tree, lockfiles and container definitions. Deferrals live in `.trivyignore` with their reasoning. |
-| test suite | pytest, with the junit rule above. |
+| test suite | pytest, with a Postgres service container for the real-store tests, signed in as the role the compose file's database gives the backend. |
 | frontend | Type-check, tests, build. |
 | docker image builds | Both images. |
 

@@ -11,23 +11,44 @@ modules and their graduation policy live in [MODULES.md](MODULES.md).
   rules say a live record wins), refresh on change rather than only at
   boot, and a content-aware corpus fingerprint so a record's content edit
   is visible to evaluation banding rather than invisible to it.
-- **Index parameter adoption** - boot maintenance now cleans orphaned
-  segments, heals records whose metadata outlived their vector, and ships
-  the one-shot force-rebuild lever. Parameter drift is REPORTED rather than
-  adopted automatically: adopting it means dropping and re-adding a healthy
-  collection with its only copy in memory, which is not a thing to do
-  unattended. Still ahead: a rebuild that stages to disk first, which would
-  make automatic adoption safe enough to enable.
+- **The vector store on Postgres** - 2026-12-01: the embedded chromadb
+  0.5.23 is replaced by Postgres with the pgvector extension, through one
+  module every backend built from this core shares
+  (`az_core.vector_store`), in the collection shape the code was written
+  against. The search is exact (no approximate index: every row of a
+  collection compared, the same rows for the same question every time),
+  a record's text, metadata and vector are one row written in one
+  transaction, and the database is a service of the stack
+  (`docker-compose.yml`'s `vectordb`) on a network of its own, signed in to
+  by a role that is not a superuser. The backup archive carries the store
+  as one consistent dump. What went with chromadb: the boot's index
+  maintenance, the shutdown flush, the search's k-halving retry, the
+  force-rebuild lever, and the three chromadb CVEs the dependency scan
+  accepted. The reranker's numerics (numpy, onnxruntime, tokenizers) are
+  pinned in the same change, at the versions the image resolved that day.
+  Upgrading an existing deployment is in the runbook ("The vector store"):
+  documents from the knowledge and docs folders index again on the first
+  boot; uploaded and API-ingested documents are not carried over from the
+  old store yet. Still ahead: the tool that moves an old store's records
+  into the new one, and a stamp of the embedder on each store, so a store
+  embedded by another model or version is refused rather than searched.
+- ~~**Index parameter adoption**~~ - RETIRED 2026-12-01 with the embedded
+  store: it was about the HNSW parameters chromadb fixed at a collection's
+  creation, and the Postgres store has no index to tune (see the entry
+  above). The boot pass that reported parameter drift, healed records whose
+  metadata outlived their vector and rebuilt a collection on the
+  force-rebuild lever went with it, because none of those states can arise
+  when a record is one row.
 - **Distributed ingest** - large uploads can now be queued instead of
   embedded inside the request: the upload returns a job id, an in-process
   worker indexes the document, and `GET /api/admin/jobs` reports progress.
-  In-process is as far as this safely goes while the vector store is
-  embedded - a worker in a second process is a second writer against one
-  index with no cross-process lock, and the lexical index it invalidates
-  is its own copy, so the API would serve a stale BM25 half. Still ahead:
-  the vector store as a server, which is what would make a broker and a
-  worker container a gain rather than distribution bought with index
-  integrity.
+  In-process is as far as this safely goes while the lexical (BM25) index
+  is a copy each process keeps: a worker in a second process would
+  invalidate its own copy, so the API would serve a stale BM25 half. The
+  vector store is no longer in the way - it is a server since 2026-12-01,
+  which any number of processes write safely. Still ahead: a lexical index
+  that every process shares, or invalidates together, which is what would
+  make a broker and a worker container a gain.
 - ~~**Silent session refresh in the reference client**~~ - SHIPPED
   2026-09-21 (`frontend/src/sessionRefresh.ts`): a 401 on an expired access
   token becomes one single-flight refresh (a Web Lock across tabs) and one

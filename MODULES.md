@@ -17,7 +17,13 @@ platform's own seams, which are ordinary code paths, not a plugin API:
   the scoring contract - POST {query, texts, model} -> {scores} - can serve
   ranking;
 - the provider registry (`backend/app/providers.py`): any OpenAI-dialect
-  model API is a registry entry plus a key.
+  model API is a registry entry plus a key;
+- the vector store (`az_core.vector_store`, `packages/az-core`): Postgres
+  with the pgvector extension, behind a collection-shaped client every
+  backend built from this core shares. The compose file runs one beside the
+  backend; a deployment that already runs Postgres points
+  `VECTOR_DATABASE_URL` at its own, with pgvector installed and a role that
+  owns one schema, and nothing else changes.
 
 Commercial modules are built on this same core, in a separate product.
 Today that means code carried in that product, not drop-in packages: a

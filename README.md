@@ -28,8 +28,9 @@ aspirational.
   with its own documentation, so a fresh install explains, onboards, and
   troubleshoots itself from the first question. See
   [the section below](#the-built-in-onboarding-assistant).
-- **Retrieval that earns its rank** - vector + full-corpus BM25 fusion,
-  per-source diversity, then a cross-encoder reranker. The reranker is a
+- **Retrieval that earns its rank** - exact vector search in Postgres
+  (pgvector) + full-corpus BM25 fusion, per-source diversity, then a
+  cross-encoder reranker. The reranker is a
   provider seam: in-process ONNX (baked into the image), a remote scoring
   endpoint for a GPU box, or a hosted API - selected per call by config,
   with a fallback chain that degrades to slower, never dumber. The hosted
@@ -112,9 +113,19 @@ fails.
 ```
 git clone https://github.com/architecture-zero/architecture-zero
 cd architecture-zero
-cp .env.example .env    # set JWT_SECRET_KEY - the backend refuses to boot on the placeholder
+cp .env.example .env    # set JWT_SECRET_KEY and VECTOR_DB_PASSWORD (both required)
 docker compose up -d --build
 ```
+
+The stack is four containers: the backend, the reference client, the locked
+box that parses documents, and `vectordb`, the vector store - Postgres with
+the pgvector extension, where every document's text, metadata and vector
+live. The vector store publishes no port and sits on a network only the
+backend joins; `VECTOR_DB_PASSWORD` is the password of the one role the
+backend signs in as, and with none set the database is never made and the
+backend does not start. (Before 2026-12-01 the vector store was an embedded
+chromadb in `backend/data/`; upgrading an existing deployment is in the
+runbook, "The vector store".)
 
 Create the Owner account and ask your first question. Claiming a deployment
 takes a code that the backend prints to its own logs at boot - `docker compose
@@ -227,9 +238,12 @@ beyond the core and how modules graduate into it.
   (server, per-file worker, the lock checker, its own tests)
 - `scripts/acceptance.sh` - end-to-end check against a RUNNING deployment
 - `knowledge/` - the shipped corpus (help docs + demo company)
+- `vectordb/` - the vector database's image (`Dockerfile`, on the pinned
+  pgvector base) and its first-start script (`initdb/`): the
+  backend's role (not a superuser) and the pgvector extension
 - `docs/` - operator docs, ingested as corpus
 - `docker-compose.yml`, `backend/Dockerfile`, `frontend/Dockerfile`,
-  `extractor/Dockerfile` - the single-VM shape
+  `extractor/Dockerfile`, `vectordb/Dockerfile` - the single-VM shape
 
 ## Development
 
@@ -240,8 +254,11 @@ python -m venv .venv
 cd backend && ../.venv/bin/python -m pytest tests -q           # Windows: ..\.venv\Scripts\python
 ```
 
-The suite mocks the vector store and embedder: no network, no keys, no
-GPU.
+The suite stands in for the vector store and the embedder: no network, no
+keys, no GPU. The tests whose point is what the store holds run against a
+real Postgres with pgvector when `AZ_TEST_VECTOR_DATABASE_URL` names one, and
+skip without it (CONTRIBUTING.md has the one command that starts a throwaway
+one; CI always runs them).
 
 The client, in a container - this works everywhere, including on machines
 whose OS refuses to load unsigned native modules (see below):
@@ -299,12 +316,14 @@ Stated here rather than discovered later. Each is tracked in
   configured API base. It has its own tests. The banner still appears when a
   refresh is refused, which is the only case where a session is really lost.
 - **One box.** Queued ingest runs on a worker thread inside the backend, not
-  a separate process, because the vector store is an embedded database on a
-  local directory - a second writing process would corrupt the index. This
-  scales up, not out. The one-turn-at-a-time guard on chat (a second message
-  on a conversation that is still answering is refused with 409) keeps its
-  slots in the same process for the same reason: a second replica would make
-  it per-replica.
+  a separate process, because the lexical (BM25) index is a copy each process
+  keeps in memory: a worker of its own would leave the API's copy stale after
+  every document it indexed. The vector store is no longer the reason (since
+  2026-12-01 it is Postgres, which any number of processes write safely).
+  This scales up, not out. The one-turn-at-a-time guard on chat (a second
+  message on a conversation that is still answering is refused with 409)
+  keeps its slots in the same process too: a second replica would make it
+  per-replica.
 - ~~**Stop ends the stream, not the generation.**~~ Closed 2026-10-01: the
   web framework cancels a streaming response on a disconnect without closing
   its synchronous generator, which had left the model generating - on a hosted
