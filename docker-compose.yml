@@ -6,10 +6,11 @@
 # Docker reads the setting when it CREATES a container, so a running one
 # picks it up at its next recreate - `docker compose up -d` does that by
 # itself for a service whose definition here has changed.
-# Every service below names the block. There is no database or cache service
-# in this file; if you add one (mysql, redis, postgres), decide for it on its
-# own, because naming the block on a datastore that is already running
-# recreates it - a restart - at the next `up`.
+# Every service below names the block. A datastore is decided on its own,
+# because naming the block on one that is already running recreates it - a
+# restart - at the next `up`. The one datastore here, vectordb (2026-12-01),
+# names it from its first day: it arrived with the block, so no running
+# container is recreated for it.
 x-logging: &default-logging
   driver: json-file
   options:
@@ -54,8 +55,10 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      # The one persistent volume: SQLite DBs, the chroma index, ingest state,
-      # backups. Everything else is read-only views of the repo.
+      # The backend's persistent folder: SQLite DBs, ingest state, backups.
+      # Everything else is read-only views of the repo. The vector store is
+      # not here since 2026-12-01: it is the vectordb service's own volume,
+      # and a backup archive carries it as a dump (docs/runbook.md, Backups).
       - ./backend/data:/app/data
       # The shipped corpus: help docs + demo company KB. The file watcher
       # live-ingests edits; the startup sync catches offline changes.
@@ -70,14 +73,26 @@ services:
       # there, never in this container.
       - extractor_socket:/run/extractor
     depends_on:
-      - extractor
+      extractor:
+        condition: service_started
+      # The vector store answers before the backend starts, so the boot's
+      # first syncs find it (vectordb's healthcheck says how that is read).
+      vectordb:
+        condition: service_healthy
+    # The default network (the frontend's proxy, the host's Ollama, model
+    # providers) and the vector store's own, which only these two join.
+    networks:
+      - default
+      - vectors
     extra_hosts:
       # Lets OLLAMA_BASE / EMBED_BASE reach an Ollama server on the host with
       # the default http://host.docker.internal:11434 on Linux too.
       - "host.docker.internal:host-gateway"
-    # Uvicorn's graceful shutdown drains, and the shutdown hook flushes
-    # chroma's un-flushed HNSW tail. Compose's default 10s grace kills
-    # through both - that is the vector-loss class. Keep this at 45s.
+    # Uvicorn's graceful shutdown drains: a streaming answer in flight is let
+    # finish rather than cut, and the shutdown hook closes the vector store's
+    # connections. Compose's default 10s grace kills through a long answer.
+    # (Until 2026-12-01 the hook also flushed the embedded store's unwritten
+    # vectors, and a kill through it lost them; 45s was sized for that.)
     stop_grace_period: 45s
     restart: unless-stopped
     logging: *default-logging
@@ -88,9 +103,15 @@ services:
     container_name: az_frontend
     # VITE_* values are baked as placeholders at build time and replaced from
     # this env at container start, so one built image serves every operator.
-    env_file:
-      - path: .env
-        required: false
+    # These three and nothing else (2026-12-01): the container read the whole
+    # .env until then, so every secret in it - the JWT key, provider keys,
+    # the vector database's password - sat in the environment of a box that
+    # serves static files and needs none of them. Compose reads each from .env
+    # (or the shell); empty takes docker-inject-env.sh's default.
+    environment:
+      VITE_API_URL: "${VITE_API_URL:-}"
+      VITE_INSTANCE_NAME: "${VITE_INSTANCE_NAME:-}"
+      VITE_PRIMARY_COLOR: "${VITE_PRIMARY_COLOR:-}"
     ports:
       - "5173:5173"
     depends_on:
@@ -143,5 +164,74 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
+  # The vector store (2026-12-01): Postgres with the pgvector extension, which
+  # every chunk's text, metadata and vector live in (az_core/vector_store.py).
+  # It replaced the chromadb the backend embedded in ./backend/data.
+  vectordb:
+    # Built from the pgvector image pinned by digest in vectordb/Dockerfile
+    # (Postgres 18.7 with pgvector 0.8.7, on the backend base's Debian
+    # release), its operating-system packages patched and its first-start
+    # script inside, as the backend's image patches its own base. The weekly
+    # image scan builds and reads it (az_core.scanned_images); pull_bases.sh
+    # pulls its base before an update builds it.
+    build:
+      context: ./vectordb
+    container_name: az_vectordb
+    # Never root: the image's own postgres user from the first start (the
+    # Dockerfile says so too, and removed the tool that steps down from
+    # root). It owns the image's data folder, and a new named volume takes
+    # that owner.
+    user: postgres
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: az_vectors
+      # VECTOR_DB_PASSWORD (.env) is the backend role's password, and the
+      # superuser's only while the first start runs: vectordb/initdb/ makes
+      # the role and then takes the superuser's password away, so the
+      # superuser signs in only from inside this container. Unset, the
+      # image refuses to make a database at all, and the backend, which waits
+      # for this service to be healthy, never starts: there is no default.
+      POSTGRES_PASSWORD: "${VECTOR_DB_PASSWORD:-}"
+      VECTOR_DB_PASSWORD: "${VECTOR_DB_PASSWORD:-}"
+    volumes:
+      # Where the image keeps its databases since Postgres 18 (PGDATA is a
+      # folder of it). Named, so `docker compose down` keeps it; only
+      # `down -v` deletes the store.
+      - vectordb_data:/var/lib/postgresql
+    # Only on the vector store's network, which has no route out: the backend
+    # is the one other member. No port is published, so nothing outside this
+    # stack can reach it - the host included (`docker compose exec vectordb
+    # psql` is the way in, docs/runbook.md).
+    networks:
+      - vectors
+    # Healthy only when the backend's role signs in with the password the
+    # backend holds, the way the backend will - over the container's network
+    # address, by its hostname, where every role needs its password (the
+    # image trusts its own loopback, so 127.0.0.1 would prove nothing) - and
+    # the superuser has no password. The first start's setup runs on a server
+    # that listens on its socket alone, so this stays unhealthy until it is
+    # done; a first start cut short (the role never made), or a
+    # VECTOR_DB_PASSWORD changed in .env but not in the database, stays
+    # unhealthy for good, and the backend, which waits for healthy, never
+    # starts against it.
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$VECTOR_DB_PASSWORD\" psql -qtAX -h \"$$(hostname)\" -U az_app -d az_vectors -c 'select 1' >/dev/null && test \"$$(psql -qtAX -U postgres -d az_vectors -c 'select count(*) from pg_authid where rolsuper and rolpassword is not null')\" = 0"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    restart: unless-stopped
+    logging: *default-logging
+
 volumes:
   extractor_socket:
+  vectordb_data:
+
+networks:
+  # The vector store's network: internal, so no container on it has a route
+  # out, and only the backend and vectordb are on it.
+  vectors:
+    internal: true

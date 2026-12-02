@@ -106,19 +106,15 @@ jobs:
           # backend, and an advisory on them must still fail this job.
           inputs: backend/requirements-dev.txt extractor/requirements.txt
           #
-          # ACCEPTED, permanently - chromadb 0.5.23, CVE-2026-45830 / -45831 /
-          # -45833. No fix exists at any version: the affected range is 0.4.17
-          # through 1.5.9 inclusive, which is every release including the
-          # newest, so this cannot be upgraded away. All three describe the
-          # chroma SERVER - its HTTP /api/v2/tenants routes, its authorization
-          # provider, its tenant model. This app builds an embedded
-          # chromadb.PersistentClient in-process: no HttpClient, no server, no
-          # port, no tenants, and no authorization provider for an
-          # "authenticated user" to be. That condition is pinned by
-          # backend/tests/test_chroma_embedded_only.py rather than by this
-          # comment, because a comment cannot enforce a condition, and it is
-          # written up for operators in SECURITY.md under "Deploying this
-          # safely". Re-triage the day that test fails.
+          # CLOSED 2026-12-01 - the chromadb 0.5.23 acceptance (CVE-2026-45830
+          # / -45831 / -45833, no fix at any version, accepted because the app
+          # ran chroma embedded and the three describe its server; pinned by
+          # backend/tests/test_chroma_embedded_only.py). chromadb left the
+          # tree for Postgres with pgvector (az_core.vector_store), so the
+          # three ids, that test and SECURITY.md's section on keeping the
+          # store embedded went with it: a chromadb advisory has nothing left
+          # to match, and any advisory on what replaced it (psycopg, numpy)
+          # fails this job like any other.
           #
           # ACCEPTED - ecdsa 0.19.2, PYSEC-2026-1325 (CVE-2024-23342), the
           # Minerva timing attack on P-256. Transitive via python-jose; no
@@ -168,9 +164,6 @@ jobs:
           # parent the acceptance did not name: qrcode[pil], which draws the MFA
           # setup QR code - an encode of this app's own string, not a decode.)
           ignore-vulns: |
-            CVE-2026-45830
-            CVE-2026-45831
-            CVE-2026-45833
             PYSEC-2026-1325
             CVE-2026-85394
 
@@ -267,6 +260,27 @@ jobs:
   tests:
     name: test suite
     runs-on: ubuntu-26.04
+    # The vector store the real-store tests run against (2026-12-01): the
+    # base vectordb/Dockerfile builds on, by the same digest (the same
+    # Postgres and pgvector; a service container cannot be built, and the
+    # build's own changes - patched OS packages, no gosu, the first-start
+    # script inside - are the image job's to prove), its health read the
+    # same way, and the first-start script applied below. Reachable on the
+    # runner alone, gone with the job. Its password is per run and no secret:
+    # the box lives minutes, holds only what the suite writes, and nothing
+    # outside the runner can reach it.
+    services:
+      vectordb:
+        image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+        env:
+          POSTGRES_DB: az_vectors
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-vectors
+          VECTOR_DB_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-vectors
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -d az_vectors"
+          --health-interval 5s --health-timeout 5s --health-retries 24
     steps:
       - uses: actions/checkout@v7
       # 3.11 matches the runtime image.
@@ -282,31 +296,29 @@ jobs:
         run: |
           pip install -r backend/requirements-dev.txt
           pip install --no-deps -e packages/az-core
-      # chromadb's native stack (hnswlib) can crash the INTERPRETER at
-      # teardown on Linux - SIGSEGV on 3.12, SIGABRT on 3.11 - AFTER the
-      # session completed and every test passed (a fully green summary,
-      # then exit 139/134). The junit report is written at session end, so
-      # it is the truth: a teardown crash is accepted ONLY when the report
-      # exists and shows zero failures and zero errors. Any other exit code
-      # fails, and a mid-run crash leaves no report, which also fails.
-      - name: Run the suite
-        working-directory: backend
+      # The database's first start as compose gives it: vectordb/initdb's
+      # script makes the backend's role (no superuser, one schema of its own)
+      # and takes the superuser's password away. The suite then signs in as
+      # that role, so everything it does - making the tables included - is
+      # proved to need no superuser.
+      - name: The vector database's first-start script
         shell: bash
         run: |
-          set +e
-          python -m pytest tests -q --junitxml=pytest-report.xml
-          rc=$?
-          set -e
-          if [ $rc -ne 0 ] && [ $rc -ne 134 ] && [ $rc -ne 139 ]; then exit $rc; fi
-          if [ $rc -ne 0 ]; then echo "interpreter teardown crash (exit $rc) after session end - verifying junit report"; fi
-          python - <<'EOF'
-          import sys, xml.etree.ElementTree as ET
-          root = ET.parse("pytest-report.xml").getroot()
-          s = root if root.tag == "testsuite" else root.find("testsuite")
-          tests = int(s.get("tests", 0)); fail = int(s.get("failures", 0)); err = int(s.get("errors", 0))
-          print(f"junit verdict: {tests} tests, {fail} failures, {err} errors")
-          sys.exit(0 if tests and not fail and not err else 1)
-          EOF
+          docker exec -i "${{ job.services.vectordb.id }}" \
+            psql -v ON_ERROR_STOP=1 -U postgres -d az_vectors < vectordb/initdb/10-app-role.sql
+      # A plain run since 2026-12-01: chromadb's native stack (hnswlib) could
+      # crash the interpreter at teardown after a green session, and this step
+      # let exits 134 and 139 through when the junit report showed no failure.
+      # chromadb is gone, so any exit but 0 fails. AZ_TEST_REQUIRE_VECTOR_DB
+      # makes a missing database a failure here instead of a skip.
+      - name: Run the suite
+        working-directory: backend
+        env:
+          AZ_TEST_VECTOR_DATABASE_URL: postgresql://az_app@127.0.0.1:5432/az_vectors
+          AZ_TEST_VECTOR_DB_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-vectors
+          AZ_TEST_REQUIRE_VECTOR_DB: "1"
+          AZ_TEST_EXPECT_APP_ROLE: "1"
+        run: python -m pytest tests -q
 
   # The shared modules' package (packages/az-core): its own tests (the host
   # contract stays exact) and a wheel that builds and holds every module. A
@@ -315,17 +327,42 @@ jobs:
     name: az-core package (contract, wheel)
     runs-on: ubuntu-26.04
     if: github.event_name != 'schedule'
+    # The vector store module's tests run against a real Postgres with
+    # pgvector (2026-12-01): the tests job's service, the same way.
+    services:
+      vectordb:
+        image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+        env:
+          POSTGRES_DB: az_vectors
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-vectors
+          VECTOR_DB_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-vectors
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -d az_vectors"
+          --health-interval 5s --health-timeout 5s --health-retries 24
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
+      - name: The vector database's first-start script
+        shell: bash
+        run: |
+          docker exec -i "${{ job.services.vectordb.id }}" \
+            psql -v ON_ERROR_STOP=1 -U postgres -d az_vectors < vectordb/initdb/10-app-role.sql
       - name: The package's tests
+        env:
+          AZ_TEST_VECTOR_DATABASE_URL: postgresql://az_app@127.0.0.1:5432/az_vectors
+          AZ_TEST_VECTOR_DB_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-vectors
+          AZ_TEST_REQUIRE_VECTOR_DB: "1"
+          AZ_TEST_EXPECT_APP_ROLE: "1"
         run: |
           # PyYAML: scanned_images reads compose files with it; pyotp: totp
-          # checks a code with it (each the version the backend image
-          # carries); nothing else in the package needs either.
-          pip install pytest==9.1.1 pyyaml==6.0.3 pyotp==2.9.0
+          # checks a code with it; psycopg and numpy: vector_store talks to
+          # Postgres and returns vectors with them (each the version the
+          # backend image carries); nothing else in the package needs any.
+          pip install pytest==9.1.1 pyyaml==6.0.3 pyotp==2.9.0 "psycopg[binary]==3.3.9" numpy==2.4.6
           pip install --no-deps -e packages/az-core
           python -m pytest packages/az-core/tests -q
       - name: The wheel builds and holds every module
@@ -435,13 +472,17 @@ jobs:
       # socket as that user, and the frontend serving and proxying as nginx.
       # The backend is built as 1001:1002, as the fleet's VM builds it, so it
       # reaches the socket through the extractor's group, not as its owner.
+      # Since 2026-12-01 the vector database too: built from vectordb/, run as
+      # its postgres user with no capabilities, the backend signing in to it
+      # as a role that is not a superuser and making its tables there.
       - name: The images run as users of their own, end to end
         run: |
           docker build -q -t ci-backend:nonroot --build-arg APP_UID=1001 --build-arg APP_GID=1002 ./backend
           docker build -q -t ci-frontend:nonroot ./frontend
           docker build -q -t ci-extractor:nonroot ./extractor
+          docker build -q -t ci-vectordb:nonroot ./vectordb
           APP_UID=1001 APP_GID=1002 bash .github/scripts/check_nonroot.sh \
-            ci-backend:nonroot ci-frontend:nonroot ci-extractor:nonroot
+            ci-backend:nonroot ci-frontend:nonroot ci-extractor:nonroot ci-vectordb:nonroot
       # The extractor as compose runs it, with every lock the compose file
       # sets, checked by backend/scripts/check_extractor.sh (2026-11-29), the
       # script every deployed surface runs after its deploy: check_locks.py

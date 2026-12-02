@@ -2,10 +2,12 @@
 # The images run as users of their own (2026-11-30, trivy's DS-0002), checked
 # end to end as a deploy runs them: a data folder root made, handed to the
 # backend's user the way a surface's deploy hands it over, the extractor with
-# its locks, the backend joined to the extractor's group, the frontend in front.
-# Docker volumes stand in for the host folders, so ownership behaves as it
-# does on a Linux host. Every check prints PASS or FAIL; the exit code is the
-# number of FAILs.
+# its locks, the backend joined to the extractor's group, the frontend in front,
+# and since 2026-12-01 the vector database (the image vectordb/Dockerfile
+# builds, as its own postgres user with no capabilities, as compose runs it)
+# that the backend signs in to as its own role. Docker volumes stand in for the host
+# folders, so ownership behaves as it does on a Linux host. Every check prints
+# PASS or FAIL; the exit code is the number of FAILs.
 #
 # Build the backend with a uid other than the extractor's (10001) - the CI
 # step uses 1001:1002, as the fleet's VM does - so the backend reaches the
@@ -13,18 +15,18 @@
 # group path is never exercised.
 #
 # Usage: APP_UID=<uid> APP_GID=<gid> bash .github/scripts/check_nonroot.sh \
-#            <backend image> <frontend image> <extractor image>
+#            <backend image> <frontend image> <extractor image> <vectordb image>
 set -u
-be="$1"; fe="$2"; ex="$3"
+be="$1"; fe="$2"; ex="$3"; vdb_image="$4"
 uid="${APP_UID:-10001}"; gid="${APP_GID:-10001}"
 here="$(cd "$(dirname "$0")/../.." && pwd)"
-net=nr-net; data=nr-data; sock=nr-sock
+net=nr-net; data=nr-data; sock=nr-sock; vdata=nr-vectordb-data
 fails=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; fails=$((fails + 1)); }
 cleanup() {
-  docker rm -f nr-backend nr-extractor nr-frontend >/dev/null 2>&1
-  docker volume rm "$data" "$sock" >/dev/null 2>&1
+  docker rm -f nr-backend nr-extractor nr-frontend nr-vectordb >/dev/null 2>&1
+  docker volume rm "$data" "$sock" "$vdata" >/dev/null 2>&1
   docker network rm "$net" >/dev/null 2>&1
 }
 cleanup
@@ -32,6 +34,7 @@ trap cleanup EXIT
 docker network create "$net" >/dev/null
 docker volume create "$data" >/dev/null
 docker volume create "$sock" >/dev/null
+docker volume create "$vdata" >/dev/null
 # A data folder made by root, as an existing deployment's is; then the hand-over.
 docker run --rm -v "$data:/d" alpine:3 sh -c 'echo old > /d/from-root.txt'
 docker run --rm -v "$data:/d" alpine:3 chown -R "$uid:$gid" /d
@@ -39,10 +42,24 @@ docker run --rm -v "$data:/d" alpine:3 chown -R "$uid:$gid" /d
 docker run -d --name nr-extractor --network none --read-only --tmpfs /tmp:size=16m \
   --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true \
   -v "$sock:/run/extractor" "$ex" >/dev/null
+# The vector database as compose runs it: its postgres user from the first
+# start, no capabilities, the first-start script its image carries making the
+# backend's role. A password made here, for this run only.
+vpw=$(python3 -c "import secrets; print(secrets.token_hex(24))")
+docker run -d --name nr-vectordb --network "$net" --network-alias vectordb --user postgres \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  -e POSTGRES_DB=az_vectors -e POSTGRES_PASSWORD="$vpw" -e VECTOR_DB_PASSWORD="$vpw" \
+  -v "$vdata:/var/lib/postgresql" "$vdb_image" >/dev/null
+vready=""
+for _ in $(seq 1 60); do
+  if docker exec nr-vectordb pg_isready -h 127.0.0.1 -p 5432 -d az_vectors >/dev/null 2>&1; then vready=1; break; fi
+  sleep 2
+done
+[ -n "$vready" ] && pass "the vector database takes connections" || { fail "the vector database never took connections"; docker logs --tail 30 nr-vectordb 2>&1; }
 key=$(python3 -c "import secrets; print(secrets.token_hex(32))")
 docker run -d --name nr-backend --network "$net" --network-alias backend --group-add 10001 \
   -v "$data:/app/data" -v "$sock:/run/extractor" -v "$here/knowledge:/knowledge:ro" \
-  -e KNOWLEDGE_DIR=/knowledge -e JWT_SECRET_KEY="$key" "$be" >/dev/null
+  -e KNOWLEDGE_DIR=/knowledge -e JWT_SECRET_KEY="$key" -e VECTOR_DB_PASSWORD="$vpw" "$be" >/dev/null
 
 up=""
 for _ in $(seq 1 90); do
@@ -50,7 +67,26 @@ for _ in $(seq 1 90); do
   sleep 2
 done
 if [ -n "$up" ]; then pass "the backend answers /api/health"; else fail "the backend never answered /api/health"; docker logs --tail 30 nr-backend 2>&1; fi
-sleep 20   # the boot's background stages: maintenance, the syncs, the help pages
+sleep 20   # the boot's background stages: the vector store's read, the syncs, the help pages
+vuid=$(docker exec nr-vectordb id -u)
+case "$vuid" in
+  ""|*[!0-9]*) fail "could not read the vector database's uid ($vuid)";;
+  0) fail "the vector database runs as root";;
+  *) pass "the vector database runs as uid $vuid";;
+esac
+# The backend's boot read of the store (main.py): logged as vector_store when
+# it answered, vector_store_unreachable when it did not.
+if docker logs nr-backend 2>&1 | grep -q "vector_store_unreachable"; then
+  fail "the backend could not reach the vector store"; docker logs nr-backend 2>&1 | grep "vector_store" | head -3
+elif docker logs nr-backend 2>&1 | grep -q '"vector_store"'; then
+  pass "the backend read the vector store at boot, as its own role"
+else
+  fail "the backend's boot read of the vector store is not in its log"
+fi
+super=$(docker exec nr-vectordb psql -U postgres -d az_vectors -tAc "select rolsuper from pg_roles where rolname = 'az_app'" 2>&1)
+[ "$super" = "f" ] && pass "the backend's role is not a superuser" || fail "the backend's role: rolsuper=$super"
+tables=$(docker exec nr-vectordb psql -U postgres -d az_vectors -tAc "select count(*) from pg_tables where schemaname = 'az_app' and tableowner = 'az_app'" 2>&1)
+[ "$tables" = "2" ] && pass "the backend made the store's two tables in its own schema" || fail "tables in the backend's schema: $tables"
 
 buid=$(docker exec nr-backend id -u); groups=$(docker exec nr-backend id -G)
 [ "$buid" = "$uid" ] && pass "the backend runs as uid $uid" || fail "the backend runs as uid $buid"
