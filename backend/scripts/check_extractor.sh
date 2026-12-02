@@ -39,8 +39,10 @@
 # with one ::error:: line, and nothing is retried: red means the box is not
 # what it should be.
 #
-# CHECK_EXTRACTOR_CLIENT_IMAGE names the image the client runs in (default
-# python:3.11-slim, the base the backends build on).
+# CHECK_EXTRACTOR_CLIENT_IMAGE names the image the client runs in. The
+# default is the base the core's backend builds on, by the same digest
+# (backend/Dockerfile; python:3.11-slim until 2026-12-01): a surface whose
+# backend builds on another base names its own here.
 set -euo pipefail
 
 fail() { echo "::error::check_extractor: $*"; exit 1; }
@@ -189,7 +191,7 @@ docker run --rm --name "$reader" --network none \
     -v "$socket_volume:/run/extractor" \
     -v "$client:/check/text_extract.py:ro" \
     -v "$samples:/check/sample_files.py:ro" \
-    -w /check "${CHECK_EXTRACTOR_CLIENT_IMAGE:-python:3.11-slim}" python -I -c "$probe" \
+    -w /check "${CHECK_EXTRACTOR_CLIENT_IMAGE:-python:3.13.18-slim-trixie@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50}" python -I -c "$probe" \
     || { docker logs --tail 20 "$box" 2>&1 || true; fail "the client did not read through $box as it should (the lines above)"; }
 
 docker logs --tail 5 "$box" 2>&1 || true

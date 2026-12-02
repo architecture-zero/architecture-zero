@@ -257,6 +257,8 @@ beyond the core and how modules graduate into it.
 
 ## Development
 
+With Python 3.13, the version the images and CI run:
+
 ```
 python -m venv .venv
 .venv/bin/pip install -r backend/requirements-dev.txt          # Windows: .venv\Scripts\pip

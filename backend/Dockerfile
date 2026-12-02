@@ -1,13 +1,21 @@
-# 3.11: the proven runtime for chromadb 0.5.23's native stack - 3.12/Linux
-# segfaults at interpreter teardown (harmless to data, noisy on every stop).
-FROM python:3.11-slim
+# Python 3.13 (2026-12-01; 3.11 before): supported to 2029-10, two years past
+# 3.11, and every pin below has a 3.13 wheel since chromadb left (its hnswlib
+# had none past 3.12, the reason this stayed on 3.11).
+#
+# The base, pinned by digest: CPython 3.13.18 (released 2026-10-25) on
+# Debian 13, this image pushed 2026-11-24, past the week's hold when it was
+# pinned. extractor/Dockerfile builds on the same base, and
+# tests/test_python_base.py holds the two, CI's Python and the extractor
+# check's client to it. A bump is a new tag and digest in both files, read
+# past the same hold; a move to another minor version is its own change,
+# with the reranker's scores compared before and after (requirements.txt).
+FROM python:3.13.18-slim-trixie@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
 WORKDIR /app
-# The base image's own packages, patched. A python:3.11-slim tag is rebuilt
-# upstream on its own schedule, so a Debian security fix released since its
-# last rebuild is missing from it until the next one; the upgrade takes every
-# fix the archive holds when this image is built (the weekly image scan found
-# zlib's that way, 2026-11-21). libgomp1: onnxruntime (fastembed's runtime)
-# links against it.
+# The base image's own packages, patched. The digest above is the base as it
+# was pushed, so a Debian security fix released since then is missing from it
+# until the next bump; the upgrade takes every fix the archive holds when this
+# image is built (the weekly image scan found zlib's that way, 2026-11-21).
+# libgomp1: onnxruntime (fastembed's runtime) links against it.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends libgomp1 \
@@ -32,6 +40,14 @@ RUN python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; from
 # layers, so a version bump does not download them again.
 COPY requirements-core.txt .
 RUN pip install --no-cache-dir --no-deps --require-hashes -r requirements-core.txt
+# pip itself, removed (2026-12-01): nothing installs a package after the line
+# above, and pip carries its own copies of urllib3, msgpack and setuptools'
+# pkg_resources, which trail their fixes. pip 26.2.2, the 3.13 base's, lists
+# them in its metadata, so the image scan reads them: five fixed HIGH findings
+# across the three the day this base was pinned (pip 24.0, the 3.11 base's,
+# carried older copies and listed none). The box keeps what it runs, as
+# extractor/Dockerfile's does.
+RUN pip uninstall -y -q pip
 COPY ./app ./app
 COPY ./scripts ./scripts
 COPY ./eval-questions.json ./eval-questions.json

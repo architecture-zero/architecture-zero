@@ -48,9 +48,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # The images' Python (3.13 since 2026-12-01): the extractor's suite
+      # below runs on the version its image runs. The package's floor (3.11)
+      # is ci.yml's az-core job's, on the commit a tag is put on.
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: "3.13"
       - name: The tag names the package's version
         shell: bash
         run: |

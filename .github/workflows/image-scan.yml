@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: "3.13"
       # The lister is az_core's, from the release backend/requirements-core.txt
       # pins, checked against its sha256 (a wheel with any other hash is
       # refused). It reads compose files with PyYAML, the version the backend

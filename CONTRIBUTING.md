@@ -43,6 +43,10 @@ first-owner setup is printed to the backend logs at boot.
 
 ## Running the tests
 
+Python 3.13, the version the images and CI run, so the pins resolve here as
+they do there (the az-core package also supports 3.11, its floor, and CI
+runs its tests on both).
+
 ```bash
 cd backend
 pip install -r requirements-dev.txt

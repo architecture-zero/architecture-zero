@@ -92,6 +92,17 @@ modules and their graduation policy live in [MODULES.md](MODULES.md).
   this list. (This entry said `/api/health/ready` treated only the database as
   critical; the answering provider stays advisory - one provider among
   several.)
+- ~~**Python 3.13**~~ - SHIPPED 2026-12-01: the backend and the extractor
+  build on Python 3.13 (3.11 before; 3.13 is supported to 2029-10), one
+  base pinned by digest in both Dockerfiles, and CI runs 3.13. What changes
+  for anyone deploying this: a rebuild takes the new base and nothing else
+  moves (the reranker scored a fixed candidate set to the same bits on both).
+  A Dockerfile of your own built on the backend image gets 3.13's standard
+  library, without the modules 3.13 removed (`aifc`, `audioop`, `cgi`,
+  `telnetlib` and the rest), and no `pip`: both images remove it after their
+  last install, so run `python -m ensurepip` first or install in a stage of
+  your own. az_core keeps 3.11 as its floor, tested in CI, for backends that
+  have not moved yet.
 - ~~**Non-root containers**~~ - SHIPPED 2026-11-30: the backend runs as a
   user built from `APP_UID` / `APP_GID` (10001 by default; a host whose data
   folder belongs to another account builds with that account's ids), owning

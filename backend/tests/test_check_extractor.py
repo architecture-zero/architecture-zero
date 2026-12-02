@@ -49,6 +49,11 @@ SCRIPT = REPO / "backend" / "scripts" / "check_extractor.sh"
 SAMPLES = REPO / "extractor" / "tests" / "sample_files.py"
 PIN = "ghcr.io/architecture-zero/az-extractor@sha256:" + "ab" * 32
 OTHER = "ghcr.io/architecture-zero/az-extractor@sha256:" + "cd" * 32
+# The image the client runs in by default: the backend's base, by its digest
+# (2026-12-01, Python 3.13; test_python_base.py holds the script to the
+# Dockerfiles, and a bump of the base changes this line too).
+CLIENT_IMAGE = ("python:3.13.18-slim-trixie@sha256:"
+                "7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50")
 
 # The stand-in. Each call is one record in calls.log: its arguments split by
 # \037 and ended by \036, so the client's multi-line program stays one
@@ -252,7 +257,7 @@ def test_a_throwaway_box_has_every_lock_the_client_sees_two_files_and_both_go_af
     assert mounts[1].endswith("/surface/backend/app/text_extract.py:/check/text_extract.py:ro")
     assert mounts[2].endswith("/core/extractor/tests/sample_files.py:/check/sample_files.py:ro")
     assert len(mounts) == 3
-    assert reader[reader.index("-w") + 1:reader.index("-w") + 5] == ["/check", "python:3.11-slim", "python", "-I"]
+    assert reader[reader.index("-w") + 1:reader.index("-w") + 5] == ["/check", CLIENT_IMAGE, "python", "-I"]
     assert ["exec", name, "python", "-I", "check_locks.py"] in r.calls
     assert ["rm", "-f", name] in r.calls and ["volume", "rm", created] in r.calls
     # Nothing runs after the clean-up: the box goes last.

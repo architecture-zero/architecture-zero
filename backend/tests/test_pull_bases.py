@@ -60,12 +60,17 @@ echo "docker stand-in: unexpected call" >&2
 exit 64
 """
 
+# The shapes this repository's own bases take: two by tag, and one base two
+# Dockerfiles share, pinned by digest (the Python base since 2026-12-01,
+# backend/Dockerfile and extractor/Dockerfile), which is pulled once, by its
+# whole reference.
+PY = "python:3.13.18-slim-trixie@sha256:" + "7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50"
 BASES = {
-    "api/Dockerfile": "FROM python:3.11-slim\nRUN true\n",
+    "api/Dockerfile": "FROM %s\nRUN true\n" % PY,
     "web/Dockerfile": "FROM node:24-alpine AS build\nFROM build AS test\nFROM nginx:1.30-alpine\n",
-    "tools/worker.Dockerfile": "FROM python:3.11-slim\n",
+    "tools/worker.Dockerfile": "FROM %s\n" % PY,
 }
-PULLS = ["pull -q nginx:1.30-alpine", "pull -q node:24-alpine", "pull -q python:3.11-slim"]
+PULLS = ["pull -q nginx:1.30-alpine", "pull -q node:24-alpine", "pull -q " + PY]
 
 
 def _bash(tmp_path):
@@ -198,7 +203,7 @@ def test_a_pull_that_fails_warns_and_the_rest_are_still_pulled(box):
     assert r.code == 0, r.output
     assert r.calls == PULLS
     assert r.warnings == ["::warning::could not pull base node:24-alpine; this build uses the cached copy"]
-    assert "base pulled: nginx:1.30-alpine" in r.output and "base pulled: python:3.11-slim" in r.output
+    assert "base pulled: nginx:1.30-alpine" in r.output and "base pulled: " + PY in r.output
     assert "base pulled: node:24-alpine" not in r.output
 
 
