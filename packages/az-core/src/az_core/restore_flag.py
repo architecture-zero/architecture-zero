@@ -6,10 +6,10 @@ archive was taken - a sign-out, a sign-out everywhere, a password change or
 reset, a deactivation, a reuse-detection revoke - is live again until its
 own expiry. Nothing at boot could tell a restored database from the one it
 replaced. The restore can: every restore path that puts a database back
-writes `restored.json` into the data directory - the directory that holds
-`force-rebuild.json`, the vector store's own one-shot lever - before the
-backend starts, and the next boot reads it once, right after the schema
-step and before anything is served:
+writes `restored.json` into the data directory - the backend's DATA_DIR,
+where the archive's files unpack - before the backend starts, and the next
+boot reads it once, right after the schema step and before anything is
+served:
 
   - every session this surface keeps is revoked, in one transaction: the
     sign-in's refresh tokens, and the OAuth tokens an MCP client holds on a
@@ -62,11 +62,13 @@ _CLIP = 120
 
 
 def flag_path(data_dir: str | None = None) -> str:
-    """Where the flag is read: the data directory force-rebuild.json is read
-    from, unless a caller names another."""
+    """Where the flag is read: the backend's data directory, unless a caller
+    names another. (It read app.database._CHROMA_PATH, the same folder, while
+    the vector store kept its files there; the store is Postgres since
+    2026-12-01.)"""
     if data_dir is None:
-        from app.database import _CHROMA_PATH
-        data_dir = _CHROMA_PATH
+        from app.runtime_config import _DATA_DIR
+        data_dir = _DATA_DIR
     return os.path.join(os.path.abspath(data_dir), RESTORE_FLAG_FILE)
 
 

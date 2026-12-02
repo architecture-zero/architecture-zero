@@ -24,8 +24,10 @@ OWN = {"__init__.py", "host_contract.py"}
 # stored timestamps from (1.3.0, 2026-11-30), and the authenticator code's
 # step check with the clock it reads (1.4.0, 2026-11-30), and the parser for
 # a numeric setting (1.5.0, 2026-11-30), and the repository-advisory scan
-# (1.7.0, 2026-11-30).
-TOOLS = {"advisory_floors.py", "scanned_images.py", "clock.py", "totp.py", "env_num.py", "repo_advisories.py"}
+# (1.7.0, 2026-11-30), and the vector store (2026-12-01), which a backend
+# builds with its own settings and which reads nothing of the backend's.
+TOOLS = {"advisory_floors.py", "scanned_images.py", "clock.py", "totp.py", "env_num.py",
+         "repo_advisories.py", "vector_store.py"}
 
 
 def _modules():

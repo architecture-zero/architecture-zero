@@ -21,13 +21,13 @@ HOST = {
     "app.alerting": ("DISK_ALERT_THRESHOLD_PCT", "fire", "get_config"),
     "app.audit": (),
     "app.config": ("instance_name",),
-    "app.database": ("_CHROMA_PATH",),
     "app.db": ("Base", "engine"),
     "app.env_flags": ("flag",),
     "app.logger": ("log", "log_error"),
     "app.metrics": ("increment",),
     "app.models": (),
     "app.providers": ("_anthropic_headers", "get_provider_config"),
+    "app.runtime_config": ("_DATA_DIR",),
 }
 
 # Names a module reads only behind hasattr(): some backends offer them, some

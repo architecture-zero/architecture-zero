@@ -16,5 +16,16 @@ requires-python = ">=3.11"
 # that apply. A version range here could only fight them.
 dependencies = []
 
+# The one module that needs packages the rest do not (2026-12-01): the vector
+# store (az_core.vector_store) talks to Postgres through psycopg 3 and hands
+# vectors back as numpy arrays. An extra rather than a dependency, so a
+# surface that takes the other modules installs nothing for it; floors only,
+# never a ceiling, so it cannot fight a backend's exact pins. A backend
+# installs this package with --no-deps (its Dockerfile) and pins both in its
+# own requirements.txt; the extra is for anyone installing the package by
+# itself: pip install "az-core[pgvector]".
+[project.optional-dependencies]
+pgvector = ["psycopg[binary]>=3.2", "numpy>=1.26"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
