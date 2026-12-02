@@ -492,8 +492,9 @@ def test_query_with_a_where_searches_only_the_rows_it_names(col):
 def test_summary_counts_rows_and_widths(client, col):
     _seed(col)
     client.get_or_create_collection("kb_empty")
-    assert client.summary() == {"kb_empty": {"records": 0, "dimension": None},
-                                "knowledge_base": {"records": 3, "dimension": 3}}
+    assert client.summary() == {"kb_empty": {"records": 0, "dimension": None, "embedder": None},
+                                "knowledge_base": {"records": 3, "dimension": 3,
+                                                   "embedder": None}}
 
 
 def test_describe_never_carries_a_password():
@@ -676,3 +677,162 @@ def test_a_dump_replaces_what_the_store_held(client, col):
     _load(client, buf.getvalue())
     assert [c.name for c in client.list_collections()] == ["knowledge_base"]
     assert client.get_collection("knowledge_base").get(include=[])["ids"] == ["b", "a", "c"]
+
+
+# -- the embedder stamp (az_core 1.8.0) ------------------------------------------
+# A collection keeps the stamp of the embedder that made its vectors, in a
+# column of its own; a client given a stamp provider stamps a collection at
+# its first write of vectors and refuses a write from another embedder. Each
+# test fails on the code before it (no embedder column, no set_embedder, no
+# stamp_provider).
+
+from az_core import embedder_stamp as es  # noqa: E402
+
+
+def _stamp(version="0.40.19", mode="none", width=3, seed=1.0):
+    return es.make("nomic-embed-text", version, mode, [seed, 0.5, 0.25][:width] + [0.0] * (width - 3))
+
+
+@pytest.fixture
+def guarded(client):
+    """A second client to the same store, guarding its writes with whatever
+    stamp the test puts in `live`."""
+    live = {"stamp": _stamp()}
+    c = vs.PgVectorClient(DSN, password=PASSWORD, pool_size=2,
+                          stamp_provider=lambda: live["stamp"])
+    yield c, live
+    c.close()
+
+
+def test_a_new_collection_has_no_stamp_and_every_read_of_it_says_so(client):
+    col = client.get_or_create_collection("kb_sales")
+    assert col.embedder is None and col.read_embedder() is None
+    assert client.embedder_stamps() == {"kb_sales": None}
+    assert client.summary()["kb_sales"]["embedder"] is None
+
+
+def test_set_embedder_stamps_once_and_replaces_only_when_asked(client):
+    col = client.get_or_create_collection("kb_sales")
+    first, second = _stamp(), _stamp(version="0.40.20")
+    assert col.set_embedder(first) == first
+    assert col.set_embedder(second) == first                  # kept: the caller compares
+    assert client.get_collection("kb_sales").embedder == first
+    assert col.set_embedder(second, replace=True) == second
+    for read in (client.get_collection("kb_sales"), client.list_collections()[0],
+                 client.get_or_create_collection("kb_sales")):
+        assert read.embedder == second
+    assert client.summary()["kb_sales"]["embedder"] == "nomic-embed-text@0.40.20/none"
+    with pytest.raises(ValueError):
+        col.set_embedder({"model": "x"})
+    assert col.read_embedder() == second
+
+
+def test_the_first_write_of_vectors_stamps_the_collection(guarded):
+    c, live = guarded
+    col = c.get_or_create_collection("kb_sales")
+    col.upsert(ids=["a"], embeddings=[[1.0, 0.0, 0.0]], documents=["A"], metadatas=[{"s": 1}])
+    assert col.embedder == live["stamp"]
+    assert c.get_collection("kb_sales").embedder == live["stamp"]
+
+
+def test_a_write_from_another_embedder_is_refused_and_changes_nothing(guarded):
+    c, live = guarded
+    col = c.get_or_create_collection("kb_sales")
+    col.add(ids=["a"], embeddings=[[1.0, 0.0, 0.0]], documents=["A"], metadatas=[{"s": 1}])
+    live["stamp"] = _stamp(version="0.22.1")
+    for write in (lambda: col.upsert(ids=["a"], embeddings=[[0.0, 1.0, 0.0]], documents=["X"]),
+                  lambda: col.add(ids=["b"], embeddings=[[0.0, 1.0, 0.0]], documents=["B"]),
+                  lambda: col.update(ids=["a"], embeddings=[[0.0, 0.0, 1.0]])):
+        with pytest.raises(vs.EmbedderMismatchError) as e:
+            write()
+        msg = str(e.value)
+        assert "kb_sales" in msg and "server_version 0.40.19 != 0.22.1" in msg
+        assert "nomic-embed-text@0.40.19/none" in msg and "[" not in msg
+    got = col.get(include=["documents", "embeddings"])
+    assert got["ids"] == ["a"] and got["documents"] == ["A"]
+    assert np.allclose(got["embeddings"][0], [1.0, 0.0, 0.0])
+    # A write of no vector is not an embedder's: metadata and text still update.
+    col.update(ids=["a"], metadatas=[{"s": 2}])
+    assert col.get(include=["metadatas"])["metadatas"] == [{"s": 2}]
+    # The same embedder again writes, and a stamp check that lets it through does too.
+    live["stamp"] = _stamp()
+    col.upsert(ids=["a"], embeddings=[[0.0, 1.0, 0.0]], documents=["X"])
+    lenient = vs.PgVectorClient(DSN, password=PASSWORD, pool_size=1,
+                                stamp_provider=lambda: _stamp(version="0.22.1"),
+                                stamp_check=lambda stored, now: [])
+    lenient.get_collection("kb_sales").upsert(ids=["b"], embeddings=[[0.0, 0.0, 1.0]],
+                                              documents=["B"])
+    lenient.close()
+    assert col.count() == 2
+
+
+def test_with_no_live_stamp_a_write_is_neither_guarded_nor_stamped(client):
+    c = vs.PgVectorClient(DSN, password=PASSWORD, pool_size=1, stamp_provider=lambda: None)
+    col = c.get_or_create_collection("kb_sales")
+    col.upsert(ids=["a"], embeddings=[[1.0, 0.0, 0.0]], documents=["A"])
+    assert col.read_embedder() is None
+    c.close()
+    # And a client with no provider at all writes into a stamped collection
+    # as it always did: only a client that knows its embedder guards.
+    col.set_embedder(_stamp())
+    client.get_collection("kb_sales").upsert(ids=["b"], embeddings=[[0.0, 1.0, 0.0]],
+                                             documents=["B"])
+    assert col.count() == 2
+
+
+def test_a_dump_carries_each_stamp_back(client, col):
+    _seed(col)
+    stamp = _stamp()
+    col.set_embedder(stamp)
+    buf = io.BytesIO()
+    client.dump(buf)
+    assert b"format 2" in buf.getvalue()
+    _wipe(client)
+    _load(client, buf.getvalue())
+    assert client.get_collection("knowledge_base").embedder == stamp
+
+
+def test_a_table_made_before_the_stamp_gains_its_column(client):
+    with client._cursor() as cur:
+        cur.execute("ALTER TABLE az_vector_collections DROP COLUMN embedder")
+    fresh = vs.PgVectorClient(DSN, password=PASSWORD, pool_size=1)
+    try:
+        col = fresh.get_or_create_collection("kb_sales")
+        assert col.embedder is None
+        col.set_embedder(_stamp())
+        assert fresh.embedder_stamps()["kb_sales"]["server_version"] == "0.40.19"
+    finally:
+        fresh.close()
+
+
+def test_a_client_told_not_to_make_the_tables_makes_none(client):
+    with client._cursor() as cur:
+        cur.execute("DROP TABLE az_vector_records, az_vector_collections")
+    shy = vs.PgVectorClient(DSN, password=PASSWORD, pool_size=1, create_schema=False)
+    try:
+        with pytest.raises(psycopg.errors.UndefinedTable):
+            shy.list_collections()
+        with client._cursor() as cur:
+            cur.execute("SELECT to_regclass('az_vector_collections') IS NULL")
+            assert cur.fetchone()[0] is True
+    finally:
+        shy.close()
+        vs.PgVectorClient(DSN, password=PASSWORD, pool_size=1).list_collections()
+
+
+def test_check_embedder_asks_the_guard_without_writing(guarded, client):
+    """For a caller that drops rows before it writes their replacements: the
+    guard's answer, first, so a refusal leaves the rows where they are."""
+    c, live = guarded
+    col = c.get_or_create_collection("kb_sales")
+    col.check_embedder()                                   # no stamp yet: nothing to refuse
+    assert col.read_embedder() is None                     # and asking stamped nothing
+    col.add(ids=["a"], embeddings=[[1.0, 0.0, 0.0]], documents=["A"])
+    col.check_embedder()                                   # the same embedder
+    live["stamp"] = _stamp(version="0.22.1")
+    with pytest.raises(vs.EmbedderMismatchError, match="kb_sales"):
+        col.check_embedder()
+    live["stamp"] = None
+    col.check_embedder()                                   # no live stamp: not asked
+    client.get_collection("kb_sales").check_embedder()     # no provider: not asked
+    assert col.count() == 1

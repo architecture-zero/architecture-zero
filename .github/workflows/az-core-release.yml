@@ -27,6 +27,23 @@ jobs:
     permissions:
       contents: write
       packages: write
+    # The vector store's tests and the migration tool's run against a real
+    # Postgres with pgvector (since 1.8.0, 2026-12-01): ci.yml's az-core
+    # job's service, the same image by the same digest, so the release stands
+    # on them too rather than skipping them. Its password is per run and no
+    # secret: the box lives minutes and holds only what the tests write.
+    services:
+      vectordb:
+        image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+        env:
+          POSTGRES_DB: az_vectors
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-vectors
+          VECTOR_DB_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-vectors
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -d az_vectors"
+          --health-interval 5s --health-timeout 5s --health-retries 24
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,9 +62,22 @@ jobs:
           fi
           echo "VERSION=$ver" >> "$GITHUB_ENV"
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/az-extractor" >> "$GITHUB_ENV"
-      - name: The package's tests
+      - name: The vector database's first-start script
+        shell: bash
         run: |
-          pip install pytest==9.1.1 pyyaml==6.0.3 pyotp==2.9.0   # scanned_images' and totp's tests (ci.yml says why)
+          docker exec -i "${{ job.services.vectordb.id }}" \
+            psql -v ON_ERROR_STOP=1 -U postgres -d az_vectors < vectordb/initdb/10-app-role.sql
+      # psycopg and numpy for the vector store and the import tool, each the
+      # version the backend image carries (ci.yml's az-core job installs the
+      # same); AZ_TEST_REQUIRE_VECTOR_DB makes a missing database a failure.
+      - name: The package's tests
+        env:
+          AZ_TEST_VECTOR_DATABASE_URL: postgresql://az_app@127.0.0.1:5432/az_vectors
+          AZ_TEST_VECTOR_DB_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-vectors
+          AZ_TEST_REQUIRE_VECTOR_DB: "1"
+          AZ_TEST_EXPECT_APP_ROLE: "1"
+        run: |
+          pip install pytest==9.1.1 pyyaml==6.0.3 pyotp==2.9.0 "psycopg[binary]==3.3.9" numpy==2.4.6   # ci.yml says why each
           pip install --no-deps -e packages/az-core
           python -m pytest packages/az-core/tests -q
       # The extractor's own suite, on Linux, where its limits (rlimits) and

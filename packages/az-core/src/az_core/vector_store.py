@@ -63,6 +63,19 @@ its vector, and deleting a collection deletes its rows. The vector column has
 no fixed width: each collection keeps the width of its first write and
 refuses another, so the width comes from the embedder, never from here.
 
+THE EMBEDDER STAMP (az_core.embedder_stamp says what one holds). Each
+collection row keeps, in its own `embedder` column, the stamp of the
+embedder that made its vectors: a column and not the collection's metadata,
+because that metadata keeps chromadb's rules (scalar values only, set once at
+creation) and a stamp holds a probe vector, is written after creation, and
+must not be something a caller's metadata can overwrite; and a column rides
+the dump and the cascade with its collection. read_embedder and set_embedder
+read and write it. A client given a stamp provider also guards every write
+of vectors: under the collection's row lock, a collection with no stamp takes
+the provider's, and one whose stamp differs from it refuses the write
+(EmbedderMismatchError, naming what differs), so vectors of two embedders are
+never mixed in one collection without the backend saying it means to.
+
 SQL. Every value - ids, text, metadata, vectors, filter values, the
 collection id - is a bound parameter. The only text built here is from fixed
 fragments. A collection name is checked against the rule below before it is
@@ -92,6 +105,8 @@ import threading
 import time
 import uuid
 
+from az_core import embedder_stamp
+
 log = logging.getLogger("az_core.vector_store")
 
 COLLECTIONS_TABLE = "az_vector_collections"
@@ -105,7 +120,11 @@ SCHEMA_SQL = (
     " name text NOT NULL UNIQUE,"
     " metadata jsonb,"
     " dimension integer CHECK (dimension IS NULL OR dimension BETWEEN 1 AND 16000),"
-    " created_at timestamptz NOT NULL DEFAULT now())",
+    " created_at timestamptz NOT NULL DEFAULT now(),"
+    " embedder jsonb)",
+    # The embedder stamp's column (az_core 1.8.0): added to a table made
+    # before it, so a store, or a dump, from then still opens.
+    "ALTER TABLE az_vector_collections ADD COLUMN IF NOT EXISTS embedder jsonb",
     "CREATE TABLE IF NOT EXISTS az_vector_records ("
     " collection_id uuid NOT NULL REFERENCES az_vector_collections (id) ON DELETE CASCADE,"
     " id text NOT NULL,"
@@ -169,6 +188,12 @@ class DuplicateIDError(ValueError):
 
 class InvalidDimensionError(ValueError):
     """A vector whose width is not its collection's."""
+
+
+class EmbedderMismatchError(VectorStoreError):
+    """A write of vectors from an embedder that is not the one the
+    collection's stamp names. The message names the collection and what
+    differs (az_core.embedder_stamp.differences), never a vector."""
 
 
 def check_collection_name(name) -> None:
@@ -365,34 +390,110 @@ def _distance(value) -> float:
 
 class Collection:
     """One collection, as chromadb's Collection was used. Holds its client,
-    its id, its name and the metadata it was created with; every call reads
-    the database, so two handles to one collection see the same rows."""
+    its id, its name, the metadata it was created with and its embedder
+    stamp as read with it (`embedder`, None when it has none); every call
+    reads the database, so two handles to one collection see the same rows."""
 
-    def __init__(self, client: "PgVectorClient", cid, name: str, metadata=None):
+    def __init__(self, client: "PgVectorClient", cid, name: str, metadata=None, embedder=None):
         self._client = client
         self.id = cid if isinstance(cid, uuid.UUID) else uuid.UUID(str(cid))
         self.name = name
         self.metadata = metadata
+        self.embedder = embedder
 
     def __repr__(self) -> str:
         return f"Collection(name={self.name})"
 
     # -- the collection row ----------------------------------------------------
 
-    def _dimension(self, cur, lock: bool):
-        """The collection's width (None before its first write), with its row
-        locked for the transaction when `lock`: writers to one collection
-        take turns, and a delete_collection waits for them. A handle whose
-        collection is gone raises, as chromadb's did."""
+    def _row(self, cur, lock: bool):
+        """(width, embedder stamp) of the collection, each None until set,
+        with its row locked for the transaction when `lock`: writers to one
+        collection take turns, and a delete_collection waits for them. A
+        handle whose collection is gone raises, as chromadb's did."""
         if lock:
-            cur.execute("SELECT dimension FROM az_vector_collections WHERE id = %s FOR UPDATE",
-                        (self.id,))
+            cur.execute("SELECT dimension, embedder FROM az_vector_collections"
+                        " WHERE id = %s FOR UPDATE", (self.id,))
         else:
-            cur.execute("SELECT dimension FROM az_vector_collections WHERE id = %s", (self.id,))
+            cur.execute("SELECT dimension, embedder FROM az_vector_collections WHERE id = %s",
+                        (self.id,))
         row = cur.fetchone()
         if row is None:
             raise InvalidCollectionError(f"Collection {self.name} does not exist.")
-        return row[0]
+        return row[0], row[1]
+
+    def _dimension(self, cur, lock: bool):
+        """The collection's width (None before its first write); see _row."""
+        return self._row(cur, lock)[0]
+
+    def _write_row(self, cur, op: str):
+        """The collection row for a write of vectors, locked, with the
+        embedder guard applied (the module docstring, THE EMBEDDER STAMP):
+        a stamp from the client's provider is written where there is none,
+        and refused where the stored one differs. Returns the width."""
+        width, stored = self._row(cur, lock=True)
+        provider = self._client._stamp_provider
+        live = provider() if provider is not None else None
+        if live is None:
+            return width
+        if stored is None:
+            embedder_stamp.check(live)
+            cur.execute("UPDATE az_vector_collections SET embedder = %s::jsonb WHERE id = %s",
+                        (json.dumps(live), self.id))
+            self.embedder = live
+            return width
+        problems = self._client._stamp_check(stored, live)
+        if problems:
+            raise self._mismatch(stored, live, problems, op)
+        return width
+
+    def _mismatch(self, stored, live, problems, op: str) -> "EmbedderMismatchError":
+        return EmbedderMismatchError(
+            f"collection {self.name} was embedded by {embedder_stamp.label(stored)} and "
+            f"this write by {embedder_stamp.label(live)} ({'; '.join(problems)}): "
+            f"the {op} is refused so the two are not mixed")
+
+    # -- the embedder stamp ------------------------------------------------------
+
+    def check_embedder(self) -> None:
+        """Raise EmbedderMismatchError when this client's guard would refuse a
+        write of vectors to this collection now, writing nothing. For a
+        caller that removes stored rows before it writes their replacements:
+        asked first, a refusal leaves them where they are (check_records is
+        the same for the store's other refusals)."""
+        provider = self._client._stamp_provider
+        live = provider() if provider is not None else None
+        if live is None:
+            return
+        stored = self.read_embedder()
+        if stored is None:
+            return
+        problems = self._client._stamp_check(stored, live)
+        if problems:
+            raise self._mismatch(stored, live, problems, "write")
+
+    def read_embedder(self):
+        """The collection's embedder stamp as stored now, or None."""
+        with self._client._cursor() as cur:
+            stamp = self._row(cur, lock=False)[1]
+        self.embedder = stamp
+        return stamp
+
+    def set_embedder(self, stamp, replace: bool = False):
+        """Stamp the collection with `stamp` (az_core.embedder_stamp's shape,
+        checked) when it has none, or over the one it has when `replace`.
+        Returns the stamp stored after the call, so a caller that did not
+        replace compares it with its own. Under the row lock, so it cannot
+        cross a guarded write."""
+        embedder_stamp.check(stamp)
+        with self._client._cursor() as cur:
+            stored = self._row(cur, lock=True)[1]
+            if stored is None or replace:
+                cur.execute("UPDATE az_vector_collections SET embedder = %s::jsonb"
+                            " WHERE id = %s", (json.dumps(stamp), self.id))
+                stored = stamp
+        self.embedder = stored
+        return stored
 
     def _settle_dimension(self, cur, current, width: int, op: str) -> int:
         if current is None:
@@ -533,7 +634,7 @@ class Collection:
     def add(self, ids, embeddings=None, metadatas=None, documents=None) -> None:
         ids, vectors, metas, docs = self._rows("add", ids, embeddings, metadatas, documents)
         with self._client._cursor() as cur:
-            width = self._dimension(cur, lock=True)
+            width = self._write_row(cur, "add")
             self._settle_dimension(cur, width, len(vectors[0]), "add")
             cur.executemany(
                 "INSERT INTO az_vector_records (collection_id, id, document, metadata, embedding)"
@@ -546,7 +647,7 @@ class Collection:
         ids, vectors, metas, docs = self._rows("upsert", ids, embeddings, metadatas, documents)
         keep_document = documents is None
         with self._client._cursor() as cur:
-            width = self._dimension(cur, lock=True)
+            width = self._write_row(cur, "upsert")
             self._settle_dimension(cur, width, len(vectors[0]), "upsert")
             cur.executemany(
                 "INSERT INTO az_vector_records AS r (collection_id, id, document, metadata, embedding)"
@@ -572,9 +673,13 @@ class Collection:
                 else [_check_document(d, "update")
                       for d in _check_list(documents, len(ids), "document", "update")])
         with self._client._cursor() as cur:
-            width = self._dimension(cur, lock=True)
+            # Vectors take the embedder guard; a metadata or text update
+            # writes no vector and only takes the lock.
             if vectors is not None:
+                width = self._write_row(cur, "update")
                 self._settle_dimension(cur, width, len(vectors[0]), "update")
+            else:
+                self._dimension(cur, lock=True)
             cur.executemany(
                 "UPDATE az_vector_records AS r SET"
                 " metadata = CASE WHEN %(m)s::jsonb IS NULL THEN r.metadata"
@@ -614,16 +719,32 @@ class PgVectorClient:
     dsn: a libpq connection string or postgresql:// URL. password: given
     apart from the DSN so the DSN can be logged and kept in plain config; it
     overrides a password inside the DSN. Nothing connects until the first
-    call."""
+    call.
+
+    stamp_provider: a callable answering the stamp of the embedder this
+    process writes vectors with (az_core.embedder_stamp.make), or None when
+    it does not know it yet. Called inside a write's transaction, under the
+    collection's row lock, so it must answer from memory, never by asking an
+    embedder. stamp_check(stored, live) -> the differences that refuse a
+    write ([] lets it through); embedder_stamp.differences by default. With
+    no provider, no write is guarded or stamped by this client.
+
+    create_schema: False for a caller that must not change the database
+    (a dry run): the tables are then never made, and a database without them
+    raises at the first call."""
 
     def __init__(self, dsn: str, *, password: str | None = None, pool_size: int = 8,
                  connect_timeout: int = 10, acquire_timeout: float = 30.0,
                  statement_timeout_ms: int = 120000, lock_timeout_ms: int = 30000,
-                 application_name: str = "az-vector-store"):
+                 application_name: str = "az-vector-store", stamp_provider=None,
+                 stamp_check=None, create_schema: bool = True):
         if not isinstance(dsn, str) or not dsn.strip():
             raise ValueError("a vector store needs a connection string")
         if pool_size < 1:
             raise ValueError("pool_size must be at least 1")
+        self._stamp_provider = stamp_provider
+        self._stamp_check = stamp_check or embedder_stamp.differences
+        self._create_schema = bool(create_schema)
         self._dsn = dsn
         self._password = password or None
         self._connect_timeout = int(connect_timeout)
@@ -746,7 +867,7 @@ class PgVectorClient:
                     yield cur
 
     def _ensure_schema(self, conn) -> None:
-        if self._schema_ready:
+        if self._schema_ready or not self._create_schema:
             return
         with self._schema_lock:
             if self._schema_ready:
@@ -790,15 +911,15 @@ class PgVectorClient:
 
     def list_collections(self) -> list:
         with self._cursor() as cur:
-            cur.execute("SELECT id, name, metadata FROM az_vector_collections"
+            cur.execute("SELECT id, name, metadata, embedder FROM az_vector_collections"
                         " ORDER BY created_at, name")
-            return [Collection(self, cid, name, meta) for cid, name, meta in cur.fetchall()]
+            return [Collection(self, *row) for row in cur.fetchall()]
 
     def get_collection(self, name: str) -> Collection:
         check_collection_name(name)
         with self._cursor() as cur:
-            cur.execute("SELECT id, name, metadata FROM az_vector_collections WHERE name = %s",
-                        (name,))
+            cur.execute("SELECT id, name, metadata, embedder FROM az_vector_collections"
+                        " WHERE name = %s", (name,))
             row = cur.fetchone()
         if row is None:
             raise InvalidCollectionError(f"Collection {name} does not exist.")
@@ -814,8 +935,8 @@ class PgVectorClient:
             cur.execute("INSERT INTO az_vector_collections (id, name, metadata)"
                         " VALUES (%s, %s, %s::jsonb) ON CONFLICT (name) DO NOTHING",
                         (uuid.uuid4(), name, None if meta is None else json.dumps(meta)))
-            cur.execute("SELECT id, name, metadata FROM az_vector_collections WHERE name = %s",
-                        (name,))
+            cur.execute("SELECT id, name, metadata, embedder FROM az_vector_collections"
+                        " WHERE name = %s", (name,))
             row = cur.fetchone()
         return Collection(self, *row)
 
@@ -825,7 +946,7 @@ class PgVectorClient:
         with self._cursor() as cur:
             cur.execute("INSERT INTO az_vector_collections (id, name, metadata)"
                         " VALUES (%s, %s, %s::jsonb) ON CONFLICT (name) DO NOTHING"
-                        " RETURNING id, name, metadata",
+                        " RETURNING id, name, metadata, embedder",
                         (uuid.uuid4(), name, None if meta is None else json.dumps(meta)))
             row = cur.fetchone()
         if row is None:
@@ -842,15 +963,23 @@ class PgVectorClient:
                 raise InvalidCollectionError(f"Collection {name} does not exist.")
 
     def summary(self) -> dict:
-        """{name: {"records": n, "dimension": d}} for every collection, in one
-        read: what a boot logs about the store."""
+        """{name: {"records": n, "dimension": d, "embedder": label or None}}
+        for every collection, in one read: what a boot logs about the store
+        (the stamp by its label, never its probe)."""
         with self._cursor() as cur:
-            cur.execute("SELECT c.name, c.dimension, count(r.id)"
+            cur.execute("SELECT c.name, c.dimension, c.embedder, count(r.id)"
                         " FROM az_vector_collections c"
                         " LEFT JOIN az_vector_records r ON r.collection_id = c.id"
-                        " GROUP BY c.name, c.dimension ORDER BY c.name")
-            return {name: {"records": int(n), "dimension": dim}
-                    for name, dim, n in cur.fetchall()}
+                        " GROUP BY c.id, c.name, c.dimension ORDER BY c.name")
+            return {name: {"records": int(n), "dimension": dim,
+                           "embedder": None if stamp is None else embedder_stamp.label(stamp)}
+                    for name, dim, stamp, n in cur.fetchall()}
+
+    def embedder_stamps(self) -> dict:
+        """{name: stamp or None} for every collection, in one read."""
+        with self._cursor() as cur:
+            cur.execute("SELECT name, embedder FROM az_vector_collections ORDER BY name")
+            return dict(cur.fetchall())
 
     # -- the backup's dump -------------------------------------------------------
 
@@ -866,7 +995,7 @@ class PgVectorClient:
         the counts written."""
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         head = [
-            "-- Architecture Zero vector store dump, format 1, taken " + stamp,
+            "-- Architecture Zero vector store dump, format 2, taken " + stamp,
             "-- Load with psql as the backend's role; it REPLACES the store's content.",
             "\\set ON_ERROR_STOP on",
             "SET client_encoding = 'UTF8';",
@@ -886,8 +1015,9 @@ class PgVectorClient:
                     "SELECT count(*) FROM az_vector_records").fetchone()[0]
                 out.write(("\n".join(head) + "\n").encode("utf-8"))
                 for table, cols, select in (
-                        ("az_vector_collections", "id, name, metadata, dimension, created_at",
-                         "SELECT id, name, metadata, dimension, created_at"
+                        ("az_vector_collections",
+                         "id, name, metadata, dimension, created_at, embedder",
+                         "SELECT id, name, metadata, dimension, created_at, embedder"
                          " FROM az_vector_collections ORDER BY created_at, name"),
                         ("az_vector_records", "collection_id, id, document, metadata, embedding",
                          "SELECT collection_id, id, document, metadata, embedding"

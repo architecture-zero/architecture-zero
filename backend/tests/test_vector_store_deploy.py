@@ -124,7 +124,17 @@ def test_chromadb_is_gone_and_the_numerics_are_pinned():
     assert "chromadb" not in "\n".join(l for l in req.splitlines() if not l.startswith("#"))
     assert pins["psycopg[binary]"] and pins["numpy"] and pins["onnxruntime"] and pins["tokenizers"]
     imports = re.compile(r"^\s*(import chromadb|from chromadb)", re.M)
+    # The one exception, on purpose (az_core 1.8.0): the export half of the
+    # store's migration runs in the OLD image, beside chromadb, and imports it
+    # inside the function that opens the old store - never at the top, so the
+    # new image imports the module and never chromadb.
+    export = REPO / "packages" / "az-core" / "src" / "az_core" / "vector_export.py"
     for root in (REPO / "backend" / "app", REPO / "backend" / "scripts",
                  REPO / "backend" / "tests", REPO / "packages" / "az-core" / "src"):
         for path in root.rglob("*.py"):
+            if path == export:
+                continue
             assert not imports.search(path.read_text(encoding="utf-8")), path
+    top = re.compile(r"^(import chromadb|from chromadb)", re.M)
+    assert not top.search(export.read_text(encoding="utf-8"))
+    assert len(imports.findall(export.read_text(encoding="utf-8"))) == 1
