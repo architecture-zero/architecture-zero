@@ -129,10 +129,13 @@ def test_parse_verdict_with_a_brace_after_it():
     # Braces inside the rationale string are part of the object, not its end.
     assert _parse_verdict('{"pass": false, "rationale": "says {x} wrongly"}') == \
         {"pass": False, "rationale": "says {x} wrongly"}
-    # The first object WITH a bool pass wins; an earlier object without one
-    # is stepped past.
+    # An earlier object without a bool pass is stepped past. (Until 2026-12-02
+    # this said "the first object WITH a bool pass wins": a second verdict in
+    # the same reply now makes it no verdict at all, since a quoted, planted
+    # one could come first - tests/test_judge_one_verdict.py.)
     assert _parse_verdict('{"note": 1} {"pass": true, "rationale": ""}') == \
         {"pass": True, "rationale": ""}
+    assert _parse_verdict('{"pass": true, "rationale": ""} {"pass": false, "rationale": ""}') is None
     assert _parse_verdict('{x} {y}') is None
 
 

@@ -9,8 +9,10 @@ the verdict.
 FIX: the salvage reads the fragment only when the reply opens with it (after
 whitespace, or a code fence the judge was told not to use). Anything else is
 unparseable, None, which the judge loop retries and then leaves unscored.
-CONTROLS: a complete verdict still parses, prose around it included; a reply
-cut at the cap still salvages, bare or inside a fence.
+CONTROLS: a complete verdict still parses, prose around it included, when it is
+the reply's only verdict (since 2026-12-02 two verdicts in one reply read as
+none: tests/test_judge_one_verdict.py); a reply cut at the cap still salvages,
+bare or inside a fence.
 """
 import pytest
 

@@ -440,28 +440,62 @@ _CUT_VERDICT_RE = re.compile(
     r'(?:```[A-Za-z]*\s*)?\{\s*"pass"\s*:\s*(true|false)(?=\s*(?:[,}]|\Z))'
     r'(?:\s*,\s*"rationale"\s*:\s*"(.*))?', re.S)
 
+# ONE verdict, or none (2026-12-02). The parser took
+# the FIRST complete {"pass": bool} object anywhere in the reply, so a verdict
+# the judge quoted from the material it was grading (an answer, or retrieved
+# text on the faithfulness and freshness paths, which a client's uploads can
+# reach) became the score whenever the quote came before the judge's own
+# object. A reply now counts every verdict-shaped object in it: the complete
+# ones, and any opener {"pass": true|false outside them (a verdict cut at the
+# cap beside a complete one). Exactly one is a verdict. Two or more is
+# ambiguous: it reads as nothing, so the judge loop asks again for the format
+# and then leaves the row unscored, a count the run shows, never a score a
+# planted verdict chose. One verdict after a short preamble still parses, and
+# a reply with no complete verdict takes the anchored salvage below, as before.
+_VERDICT_OPENER_RE = re.compile(
+    r'\{\s*"pass"\s*:\s*(?:true|false)(?=\s*(?:[,}]|\Z))')
+
+
+def _complete_verdicts(text: str) -> list[tuple[dict, int, int]]:
+    """Every complete verdict object in the reply, as (object, start, end).
+    A verdict is stepped past whole, so text inside it (its rationale) is
+    part of it; any other "{" is tried one character on, as before."""
+    decoder = json.JSONDecoder()
+    found = []
+    i = text.find("{")
+    while i >= 0:
+        try:
+            data, end = decoder.raw_decode(text, i)
+        except ValueError:
+            data, end = None, i + 1
+        if isinstance(data, dict) and isinstance(data.get("pass"), bool):
+            found.append((data, i, end))
+        else:
+            end = i + 1
+        i = text.find("{", end)
+    return found
+
 
 def _parse_verdict(raw: str) -> dict | None:
     """Extract the {"pass": bool, "rationale": str} object from judge output.
-    Tolerates code fences and stray prose; returns None if unparseable."""
+    Tolerates code fences and stray prose; returns None if unparseable or if
+    the reply holds more than one verdict (see _VERDICT_OPENER_RE)."""
     text = (raw or "").strip()
     if not text:
         return None
-    # Decode a JSON value at each "{" and take the first object with a bool
-    # "pass". A greedy \{.*\} ran from the first "{" to the LAST "}", so a
-    # verdict followed by prose holding a brace failed to parse; this also
-    # steps past a code fence or prose before the object.
-    decoder = json.JSONDecoder()
-    for i, ch in enumerate(text):
-        if ch != "{":
-            continue
-        try:
-            data, _ = decoder.raw_decode(text, i)
-        except ValueError:
-            continue
-        if isinstance(data, dict) and isinstance(data.get("pass"), bool):
-            return {"pass": data["pass"],
-                    "rationale": str(data.get("rationale") or "").strip()}
+    # Decode a JSON value at each "{" (a greedy \{.*\} ran from the first "{"
+    # to the LAST "}", so a verdict followed by prose holding a brace failed to
+    # parse; this also steps past a code fence or prose before the object).
+    complete = _complete_verdicts(text)
+    if complete:
+        spans = [(s, e) for _, s, e in complete]
+        loose = [m for m in _VERDICT_OPENER_RE.finditer(text)
+                 if not any(s <= m.start() < e for s, e in spans)]
+        if len(complete) + len(loose) != 1:
+            return None
+        data = complete[0][0]
+        return {"pass": data["pass"],
+                "rationale": str(data.get("rationale") or "").strip()}
     m = _CUT_VERDICT_RE.match(text)   # anchored at the reply's start, never a search
     if m:
         rationale = (m.group(2) or "").strip()
