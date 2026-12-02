@@ -32,7 +32,7 @@ def _expected_ids(text, dept="history"):
 
 
 class Harness:
-    """Captures the index interactions; `index` simulates what chroma holds."""
+    """Captures the index interactions; `index` simulates what the store holds."""
 
     def __init__(self, monkeypatch, preexisting_ids=()):
         self.index = set(preexisting_ids)

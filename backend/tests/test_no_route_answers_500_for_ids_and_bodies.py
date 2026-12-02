@@ -501,7 +501,8 @@ _NUMBERS_AND_LOOSE = {
     ("POST", "/api/admin/evals/run", "n_results"):
         "NOT WALKED: the number is only used once a run has started, and this file starts none",
     ("POST", "/api/ingest", "metadata"):
-        "NOT WALKED: the values go to the vector store, which this suite replaces with a stand-in",
+        "driven in test_ingest_refuses_what_the_store_cannot_hold.py: 422 for a value "
+        "the vector store cannot hold, asked before the store is (2026-12-01)",
     ("POST", "/api/chat", "history"):
         "NOT WALKED: a list of a schema of its own, so a wrong entry is the schema's 422; "
         "a right one would start a real turn",

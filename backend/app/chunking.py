@@ -28,7 +28,19 @@ CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
 
 
+def _without_nul(text: str) -> str:
+    """The text with every NUL character (0x00) taken out (2026-12-01). The
+    vector store is Postgres, whose text type cannot hold one, and a NUL
+    carries nothing a reader sees: a file whose decode kept one would
+    otherwise fail its whole write. Taken out HERE, before a chunk exists,
+    because a chunk's id is a hash of its text: stripped later, the stored
+    text would differ from the text its id names, and every re-sync would
+    rewrite the row. The store refuses a NUL that reaches it anyway."""
+    return text.replace("\x00", "") if "\x00" in text else text
+
+
 def chunk_plain(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
+    text = _without_nul(text)
     chunks, start = [], 0
     while start < len(text):
         chunks.append(text[start:start + size])
@@ -45,6 +57,7 @@ def chunk_dated_markdown(text: str) -> list[dict]:
     entry_date is 'YYYY-MM-DD' when the section heading starts with a date
     (the session log's '## 2026-01-15 - ...' convention), else None.
     Falls back to plain chunking when the text has no '## ' sections."""
+    text = _without_nul(text)
     starts = [m.start() for m in _H2.finditer(text)]
     if not starts:
         return [{"text": c, "entry_date": None} for c in chunk_plain(text)]

@@ -10,7 +10,7 @@ content into an answer. The failure class pinned here: query-ROUTED history
 injection (the Owner-only session log pulled back into the pool for
 history-shaped questions) once bypassed department scoping for EVERY caller.
 Verified at the retrieve() function level - which departments a given
-clearance level may ask the DB for - since the test harness mocks Chroma,
+clearance level may ask the DB for - since the test harness mocks the store,
 that seam IS the security primitive (mirrors how _scope is proved).
 """
 import pytest

@@ -14,14 +14,17 @@ FIX: both routes answer a 400 with one plain sentence, for every name the
 store would refuse, and the store is never asked.
 CONTROL: every name the store takes is written as before, and the source
 delete - which creates no collection - is not asked. The rule is the store's
-own: for every name here the door's verdict is chromadb's check_index_name's.
+own: for every name here the door's verdict is the store's check
+(az_core.vector_store.check_collection_name, which kept chromadb's
+check_index_name when the store moved to Postgres on 2026-12-01; this file
+asked chromadb's own check until then).
 
 The suite's store takes any collection name. In these tests opening a
-department's collection asks chroma's own name check first, as its client
+department's collection asks the store's own name check first, as its client
 does, so the code before this change fails the way it failed in production.
 """
 import pytest
-from chromadb.api.segment import check_index_name
+from az_core.vector_store import check_collection_name as check_index_name
 
 import app.database as database
 
@@ -31,8 +34,8 @@ TAKEN = ["sales", "Sales Team", "hr-2", "_ops", "x" * 60, "general", "General"]
 
 @pytest.fixture
 def opened(monkeypatch):
-    """The collection names opened for a write, each checked by chroma's own
-    rule before the suite's stand-in store answers."""
+    """The collection names opened for a write, each checked by the store's
+    own rule before the suite's stand-in store answers."""
     names: list[str] = []
     real = database._get_collection
 

@@ -19,7 +19,7 @@ unchanged file or record makes no write and no embed call, a kept id whose
 text matches is restamped by metadata alone as before, and a release that
 fails after its restamp leaves none of the held text live.
 
-Run against real in-memory chroma and against the fake store
+Run against the real store (Postgres) and against the fake store
 (test_knowledge_orphan_prune's index fixture), as the restamp family is.
 """
 import hashlib

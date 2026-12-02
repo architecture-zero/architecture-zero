@@ -9,7 +9,21 @@ starlette==1.10.0
 uvicorn[standard]==0.32.1
 requests==2.34.2
 pydantic==2.14.2
-chromadb==0.5.23
+# The vector store (2026-12-01): Postgres with pgvector, through az_core's
+# vector_store module, which needs psycopg 3 (the binary build carries its own
+# libpq, so the image needs no system Postgres library) and numpy for the
+# vectors a read returns. chromadb 0.5.23 left in the same change.
+psycopg[binary]==3.3.9
+# The cross-encoder's numerics, pinned (2026-12-01). Nothing pinned them:
+# chromadb capped tokenizers at 0.20.3, and numpy and onnxruntime floated to
+# whatever each image build resolved, so the reranker's scores could move with
+# no change here. These are the versions the image resolved the day chromadb
+# left (python:3.11-slim, the requirements above), so taking it out moves no
+# score; a bump is its own change, with the reranker's scores compared on a
+# fixed candidate set before and after.
+numpy==2.4.6
+onnxruntime==1.32.0
+tokenizers==0.20.3
 python-multipart==0.0.32
 python-jose[cryptography]==3.5.0
 bcrypt==4.2.1

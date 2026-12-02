@@ -1,13 +1,14 @@
-"""Retrieval + instrument tests against a REAL ChromaDB, not the global mock.
+"""Retrieval + instrument tests against the REAL vector store, not the global
+stand-in.
 
-Why this file exists. Every other test in this suite runs against the
-chromadb mock installed in conftest, and bugs have shipped that the mock
-could not see:
+Why this file exists. Every other test in this suite runs against the store
+stand-in installed in conftest, and bugs have shipped that a stand-in could
+not see:
 
   - the knn health probe (the index-rot tripwire in eval_retrieval's
     pre-flight) reported all healthy collections BROKEN on its first live
-    run: it did `got.get("embeddings") or [...]`, and real chroma returns a
-    NUMPY ARRAY, whose truth value raises. The fake collection returned a
+    run: it did `got.get("embeddings") or [...]`, and the real store returns
+    a NUMPY ARRAY, whose truth value raises. The fake collection returned a
     plain list, which is truthy, so the failing branch was never executed by
     any test.
   - the same shape sits one call away in database.py's BM25 rescue leg, which
@@ -17,20 +18,16 @@ A mock encodes what we ASSUMED the dependency does; these tests check what it
 actually does. They are deliberately few and fast - this is a realism pin on
 the seams where the real type crosses into our code, not a second suite.
 
-The client here is EphemeralClient (in-memory, no disk): conftest patches
-`chromadb.PersistentClient` and `chromadb.Settings` in the chromadb namespace,
-so the real Settings is imported from chromadb.config and passed explicitly.
-Embeddings are a deterministic toy embedder - the point is real chroma
-STORAGE/QUERY semantics (numpy returns, include= shapes, hnsw behaviour), not
-real embedding quality.
+The store is conftest's vector_store fixture: Postgres with pgvector, as the
+compose file runs it (in-memory chromadb, the store of the time, until
+2026-12-01; the file was test_real_chroma.py). Embeddings are a deterministic
+toy embedder - the point is the real store's storage and query semantics
+(numpy returns, include= shapes, the distance), not real embedding quality.
 """
 import re
 
 import numpy as np
 import pytest
-
-import chromadb
-from chromadb.config import Settings as _RealSettings
 
 import app.database as database
 from app.database import query_similar
@@ -54,21 +51,10 @@ NEEDLE_TEXT = "The warehouse gateway IP is 192.0.2.10 - ops runbook."
 
 
 @pytest.fixture
-def real_collection(monkeypatch):
-    """A real chroma collection with enough rows that the vector fetch cannot
-    reach every chunk - so the BM25 rescue leg has something real to rescue."""
-    client = chromadb.EphemeralClient(
-        settings=_RealSettings(is_persistent=False, anonymized_telemetry=False))
-    # chromadb caches the System per settings object, so every test in this
-    # module gets the SAME in-memory instance and the collection outlives the
-    # fixture. Drop it first rather than reusing it - a test that inherits the
-    # previous test's rows is not measuring what it says it measures.
-    try:
-        client.delete_collection("knowledge_base")
-    except Exception:
-        pass
-    col = client.create_collection(name="knowledge_base",
-                                   metadata={"hnsw:space": "cosine"})
+def real_collection(monkeypatch, vector_store):
+    """A real collection with enough rows that the vector fetch cannot reach
+    every chunk - so the BM25 rescue leg has something real to rescue."""
+    col = vector_store.create_collection(name="knowledge_base")
 
     docs = {f"filler-{i}": (f"Filler chunk {i} about deployment notes and changelogs.",
                             {"source": f"f{i}.md"})
@@ -91,11 +77,11 @@ def real_collection(monkeypatch):
 
 # -- The assumption the mocks encode, checked against the real thing ----------
 
-def test_real_chroma_returns_embeddings_as_a_numpy_array(real_collection):
-    """The fact that broke the knn probe, pinned. If a future chroma returns
-    plain lists here, this fails and tells us the fakes' realism claim (and the
-    `is not None` guards written for numpy) need re-checking - rather than us
-    finding out from a false alarm in production again."""
+def test_the_real_store_returns_embeddings_as_a_numpy_array(real_collection):
+    """The fact that broke the knn probe, pinned. If the store ever returns
+    plain lists here, this fails and tells us the fakes' realism claim (and
+    the `is not None` guards written for numpy) need re-checking - rather
+    than us finding out from a false alarm in production again."""
     got = real_collection.get(limit=1, include=["embeddings"])
     embs = got.get("embeddings")
     assert isinstance(embs, np.ndarray)
@@ -105,7 +91,7 @@ def test_real_chroma_returns_embeddings_as_a_numpy_array(real_collection):
 
 def test_preflight_knn_probe_passes_on_a_real_healthy_collection(monkeypatch,
                                                                  real_collection):
-    """End-to-end proof the tripwire no longer false-alarms: this is the code
+    """End-to-end proof the tripwire does not false-alarm: this is the code
     path that reported every healthy collection BROKEN on its first live
     run."""
     import sys, os
@@ -116,9 +102,6 @@ def test_preflight_knn_probe_passes_on_a_real_healthy_collection(monkeypatch,
     class _Client:
         def list_collections(self):
             return [real_collection]
-
-        def get_or_create_collection(self, name, metadata=None):
-            return real_collection
 
     monkeypatch.setattr(database, "client", _Client())
     monkeypatch.setattr(ev, "list_sources", lambda department=None: [
@@ -136,3 +119,27 @@ def test_bm25_rescue_leg_survives_real_numpy_embeddings(real_collection):
     out = query_similar("what is the IP 192.0.2.10", n_results=5)
     assert any("192.0.2.10" in r["text"] for r in out)
     assert all(isinstance(r["score"], float) for r in out)
+
+
+def test_a_rescued_chunks_distance_is_the_distance_the_store_would_answer(real_collection):
+    """The rescue leg scores a lexically rescued chunk with _cosine_distance
+    over its stored vector; the vector leg reads the store's own distance.
+    Fusion and the rag threshold read both the same way (1 - d/2) only if
+    the two agree, so they are compared here on every row."""
+    q = _toy_embed("what is the IP 192.0.2.10")
+    res = real_collection.query(query_embeddings=[q], n_results=32,
+                                include=["distances", "embeddings"])
+    for d, emb in zip(res["distances"][0], res["embeddings"][0]):
+        assert database._cosine_distance(q, emb) == pytest.approx(d, abs=1e-6)
+
+
+def test_the_lane_probe_searches_the_real_store_at_the_chat_lanes_k(monkeypatch, real_collection,
+                                                                    vector_store):
+    """probe_retrieval_lane searches every populated collection through _knn
+    at the k a question asks. On the real store, with exact search, a k up to
+    the collection's size is answered whole: no retry, no halving."""
+    monkeypatch.setattr(database, "client", vector_store)
+    monkeypatch.setattr(database, "_embed", lambda text, **kw: _toy_embed(text))
+    assert database.probe_retrieval_lane(rag_only=False) == {"state": "ok"}
+    res = database._knn(real_collection, _toy_embed("gateway"), 32, ["distances"], "test")
+    assert len(res["ids"][0]) == 32

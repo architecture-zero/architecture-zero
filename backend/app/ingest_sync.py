@@ -64,13 +64,15 @@ _WATCHED_EXTS                = {f".{ext}" for ext in SUPPORTED_EXTS}
 # successful ingest records a fingerprint (content + chunker version +
 # department); the startup sync skips files whose fingerprint is unchanged.
 # The manual /api/kb/sync stays force=True (full-rebuild semantics
-# preserved). Lives on the persistent data volume, beside Chroma - and a skip
-# additionally requires the indexed chunk COUNT to match the file's expected
-# count (_expected_chunk_count - mere presence lets a partially wiped source
-# skip forever), so a wiped OR partially wiped Chroma with a surviving state
-# file re-ingests instead of silently staying empty.
+# preserved). Lives on the persistent data volume (DATA_DIR; it read
+# CHROMA_PATH, the same folder, until the vector store moved to Postgres on
+# 2026-12-01) - and a skip additionally requires the indexed chunk COUNT to
+# match the file's expected count (_expected_chunk_count - mere presence lets
+# a partially wiped source skip forever), so a wiped OR partially wiped store
+# with a surviving state file - a vector database restored from an older dump,
+# or a new one - re-ingests instead of silently staying empty.
 _INGEST_STATE_PATH = os.path.join(
-    os.getenv("CHROMA_PATH", os.path.join(os.path.dirname(__file__), "..", "data")),
+    os.getenv("DATA_DIR", os.path.join(os.path.dirname(__file__), "..", "data")),
     "ingest-state.json")
 
 
@@ -94,18 +96,9 @@ def _save_ingest_state(state: dict) -> None:
         logging.getLogger("uvicorn.error").warning("ingest-state save failed: %s", f"{type(e).__name__}: {e}"[:300])
 
 
-def _clear_ingest_fingerprints(sources) -> None:
-    """Drop sources from the ingest state so the next sync re-ingests them.
-    Content-addressing then re-embeds only the chunks actually missing from
-    the index - this is how index-healing maintenance hands its work to the
-    syncs."""
-    state = _load_ingest_state()
-    changed = False
-    for s in sources:
-        if state.pop(s, None) is not None:
-            changed = True
-    if changed:
-        _save_ingest_state(state)
+# (_clear_ingest_fingerprints, which the boot's index maintenance called to
+# hand the sources of dead records to the syncs, went with that pass on
+# 2026-12-01: no record outlives its vector in the Postgres store.)
 
 
 def _ingest_fingerprint(name: str, text: str) -> str:
@@ -345,7 +338,7 @@ def _ingest_file_locked(name: str, text: str) -> int:
     #
     # The prune used to run here, above the batch. For a MODIFIED file the
     # stale set is the previous text of the chunks that changed, so deleting
-    # it before the replacement embeds meant an embed timeout or a Chroma
+    # it before the replacement embeds meant an embed timeout or a store
     # error left the file with neither generation indexed. Content-addressed
     # ids make the reverse order safe: the worst case is both generations
     # present for the length of one batch, and the fingerprint below is only

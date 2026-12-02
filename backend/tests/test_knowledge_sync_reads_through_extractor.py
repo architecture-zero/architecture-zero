@@ -14,7 +14,7 @@ line ends and a stray non-UTF-8 byte, the shape where the extractor's decode
 and read_text differ - keeps its fingerprint and its chunk ids, and the corpus
 probe parses no PDF while a text file answers.
 
-The store is test_knowledge_orphan_prune's index fixture, real in-memory chroma
+The store is test_knowledge_orphan_prune's index fixture, the real store (Postgres)
 and the fake, as the sync's other store-level tests run.
 """
 import hashlib

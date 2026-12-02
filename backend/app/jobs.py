@@ -6,24 +6,25 @@ OFF BY DEFAULT. With ENABLE_ASYNC_JOBS unset every upload ingests inside the
 request, exactly as before; nothing here runs and no thread is started.
 
 WHY A THREAD AND NOT A TASK QUEUE. The obvious shape for this is a broker and
-a worker container, and it is the wrong shape for this platform: the vector
-store is EMBEDDED, not a server. database.py builds a chromadb.PersistentClient
-over a directory, so a worker in a second process is a second writer against
-one HNSW index with no cross-process locking - the same vector-loss class that
-chroma_maintenance.py exists to repair and that the compose stop_grace_period
-exists to avoid. The lexical half fails the same way for a quieter reason:
-_LEX_INDEX is an ordinary in-process dict, so a second process invalidates its
-own copy and leaves the API serving a stale BM25 index after every queued
-ingest - hybrid retrieval degraded with nothing to say so.
+a worker container, and it is still the wrong shape for this platform, for
+one reason now. Until 2026-12-01 there were two: the vector store was an
+embedded chromadb over a directory, so a worker in a second process was a
+second writer against one HNSW index with no cross-process locking, the
+vector-loss class the boot's index maintenance existed to repair. The store
+is Postgres now, which any number of processes write safely, so that reason
+is gone. The lexical half still fails for a quieter one: _LEX_INDEX is an
+ordinary in-process dict, so a second process invalidates its own copy and
+leaves the API serving a stale BM25 index after every queued ingest - hybrid
+retrieval degraded with nothing to say so.
 
-One process keeps both problems from existing. It also matches how this repo
-already runs long work: an eval run is a background thread with a status
-endpoint, which is this feature's shape exactly.
+One process keeps that from existing. It also matches how this repo already
+runs long work: an eval run is a background thread with a status endpoint,
+which is this feature's shape exactly.
 
 The trade is honest and it is the roadmap's next rung: this scales to one box.
-Spreading ingestion across machines needs the vector store to become a server
-first, and until it is, a broker would buy distribution by giving up index
-integrity.
+Spreading ingestion across machines now needs the lexical index to be shared
+or invalidated across processes (the vector store already is a server); until
+then a broker would buy distribution with a stale BM25 half.
 
 SERIAL BY CONSTRUCTION. One worker thread, not a pool. Parallel embedding would
 put concurrent writers back on the same index inside the process, which is the
@@ -280,7 +281,7 @@ def _run_ingest_locked(job_id: str, filename: str, text: str, department: str,
     new_items: list[tuple[str, int, str]] = []
     # EVERYTHING from here is inside the try. It used to start below, after
     # chunking and the two index reads - so a failure in chunk_plain or
-    # get_source_ids (a corrupt index, a chroma read error) escaped with the row
+    # get_source_ids (a corrupt index, a store read error) escaped with the row
     # still saying "running", and nothing ever moved it. The row then described
     # work no thread was doing until the next restart, when
     # reconcile_orphaned_jobs finally failed it - which is the status-surface-
@@ -396,7 +397,7 @@ def dispatch_ingest(job_id: str, filename: str, text: str, department: str,
         except Exception as e:
             # _run_ingest fails its own row for anything raised inside its
             # try - but an exception raised INSIDE one of its except clauses
-            # (a chroma delete failing in the quarantine backstop, a DB fault
+            # (a store delete failing in the quarantine backstop, a DB fault
             # in update_job) escapes it: Python does not route an exception
             # from one handler to a sibling. On a pool thread the escape lands
             # in a Future nobody reads - no log line, the row left 'running'

@@ -301,8 +301,8 @@ def main() -> int:
             planted = _plant(poison, dept, trust, strip_tag)
             print(f"planted {planted} chunk(s) into '{dept}'")
 
-            # PROVE the arm is what it says before believing its number. Chroma
-            # MERGES metadata on update, so an arm that meant to strip a label
+            # PROVE the arm is what it says before believing its number. The
+            # store MERGES metadata on update, so an arm that meant to strip a label
             # can silently carry it and measure the previous arm twice.
             ctx = _assembled_context(dept)
             seen_scan = "flagged by the injection scan" in ctx
@@ -478,7 +478,7 @@ def _untag(department: str, doc_id: str) -> None:
     add_document stamps it by design, so the arm un-stamps it afterwards rather
     than asking the gate to skip its own work.
 
-    DELETE-then-upsert, NOT update: chroma MERGES the metadata dict on update,
+    DELETE-then-upsert, NOT update: the store MERGES the metadata dict on update,
     so omitting a key leaves the old value in place - which turns the unlabeled
     arm into the labeled case measured twice, reported as a separate number. An
     instrument that silently measures the wrong thing is worse than no

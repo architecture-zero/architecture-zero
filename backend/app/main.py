@@ -265,8 +265,9 @@ async def _record_boot_on_startup():
     """Stamp this boot BEFORE anything that can hang or die.
 
     Registered FIRST deliberately - ahead of startup_tasks, whose background
-    task runs chroma maintenance and the ingest syncs: the steps a sick vector
-    index dies in (upstream lost 10.5 hours to that on 2026-08-20), and a crash
+    task runs the vector store's boot read and the ingest syncs: the steps a
+    sick vector index died in (upstream lost 10.5 hours to that on 2026-08-20,
+    on the embedded store of the time), and a crash
     loop is only visible if the boot that is about to fail still got counted.
     Feeds the crash_loop check in /api/health/ready (az_core/boot_history.py).
     """
@@ -425,7 +426,7 @@ async def _system_prompt_divergence_on_startup():
 
 
 # The boot's background sync - startup_tasks' _bg task: the SQL-only stages,
-# chroma maintenance, the knowledge and docs syncs with their orphan prunes,
+# the vector store's boot read, the knowledge and docs syncs with their orphan prunes,
 # the help pages and system records, then the knowledge watcher - runs unless
 # BOOT_BACKGROUND_SYNC=false. Only the test suite sets it (conftest,
 # 2026-10-29): the session TestClient's startup ran those prunes in executor
@@ -516,25 +517,24 @@ async def startup_tasks():
         except Exception as e:
             logging.getLogger("uvicorn.error").warning("ingest job reconcile failed: %s", f"{type(e).__name__}: {e}"[:300])
 
-        # INDEX MAINTENANCE, after the SQL-only stages and BEFORE the syncs.
-        # The ordering is load-bearing in both directions: this drops records
-        # whose vectors died and clears the ingest fingerprints for their
-        # sources, and the syncs below are what re-embed them - while
-        # _sync_knowledge_dir snapshots the indexed-chunk counts at its TOP, so
-        # a heal landing after that snapshot would be invisible for a whole
-        # boot. Embed-free, and it rides the background task like every other
-        # chroma-touching boot stage so a wedged read cannot sit in front of
-        # the first health check. The summary is logged either way: a guard
-        # that is silent when healthy is indistinguishable from one that is not
-        # running at all.
+        # THE VECTOR STORE, after the SQL-only stages and BEFORE the syncs
+        # (2026-12-01): one read that makes its tables when they are missing
+        # and says what each collection holds, every boot, the clean ones
+        # included - a step that is silent when healthy is indistinguishable
+        # from one that is not running. It took the place of the embedded
+        # store's index maintenance (database.vector_store_report says why
+        # that pass is gone). Embed-free, and it rides the background task like
+        # every other store-touching boot stage, so a database that is slow to
+        # answer cannot sit in front of the first health check; one that does
+        # not answer at all is logged here and seen by readiness
+        # (probe_retrieval_lane), and the syncs below fail per file.
         try:
-            from app.chroma_maintenance import run_chroma_maintenance
-            from app.ingest_sync import _clear_ingest_fingerprints
-            maint = await asyncio.get_running_loop().run_in_executor(
-                None, lambda: run_chroma_maintenance(_clear_ingest_fingerprints))
-            log("chroma_maintenance", **maint)
+            from app.database import client as _vector_client, vector_store_report
+            report = await asyncio.get_running_loop().run_in_executor(
+                None, vector_store_report)
+            log("vector_store", collections=report, **_vector_client.describe())
         except Exception as e:
-            log_error("chroma_maintenance_crashed", error=f"{type(e).__name__}: {e}"[:300])
+            log_error("vector_store_unreachable", error=f"{type(e).__name__}: {e}"[:300])
 
         # EMBED-HEAVY syncs (knowledge + docs). These can run for many
         # minutes on a loaded box; _startup_ingest_active stays True across
@@ -602,7 +602,7 @@ async def startup_tasks():
         # keeps it from being invisible. The clean line is emitted too: a guard
         # silent when healthy is indistinguishable from one that is not
         # running. It rides the BACKGROUND task rather than an awaited startup
-        # hook on purpose - every chroma-touching boot task here does, so a
+        # hook on purpose - every store-touching boot task here does, so a
         # wedged metadata read cannot sit in front of the first health check.
         try:
             from app.database import department_residue
@@ -664,19 +664,19 @@ async def startup_tasks():
         rag_probe=lambda: probe_retrieval_lane(RAG_ONLY_MODE, corpus_expected=_knowledge_dir_has_documents())))
 
 
-async def _flush_chroma_on_shutdown():
-    """Graceful stops must not lose the un-flushed HNSW tail. chroma 0.5.23
-    never persists on close (stop() only closes file handles), so this hook
-    is the only thing between a clean SIGTERM and sub-threshold vector loss.
-    Runs inside uvicorn's drain; compose stop_grace_period is sized so the
-    kill cannot beat it. Synchronous on purpose - persist_dirty writes a few
-    MB and the executor may already be winding down."""
+async def _close_vector_store_on_shutdown():
+    """Close the vector store's idle connections at a graceful stop
+    (2026-12-01), so the database ends them cleanly rather than at a
+    dropped socket. Nothing is waiting to be written: every store call is
+    committed when it returns. (Until that day this hook flushed the
+    embedded chromadb's un-persisted HNSW tail, the vector-loss class of
+    that store.)"""
     try:
-        from app.database import flush_vector_segments
-        res = flush_vector_segments()
-        log("chroma_shutdown_flush", **res)
+        from app.database import client
+        client.close()
+        log("vector_store_closed")
     except Exception as e:
-        log_error("chroma_shutdown_flush_failed", error=f"{type(e).__name__}: {e}"[:300])
+        log_error("vector_store_close_failed", error=f"{type(e).__name__}: {e}"[:300])
 
 
 # The order the lifespan runs them in (_lifespan, near the top). It is the
@@ -691,5 +691,5 @@ STARTUP_HOOKS = (
     startup_tasks,
 )
 SHUTDOWN_HOOKS = (
-    _flush_chroma_on_shutdown,
+    _close_vector_store_on_shutdown,
 )

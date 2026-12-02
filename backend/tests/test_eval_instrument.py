@@ -87,7 +87,7 @@ class _FakeCol:
         return self._n
 
     def get(self, limit=None, include=None):
-        # Chroma returns embeddings as a NUMPY ARRAY, not a list. An earlier
+        # The store returns embeddings as a NUMPY ARRAY, not a list. An earlier
         # fake returned a plain list - truthy, so the probe's `or` fallback was
         # never exercised and a fully green mocked suite sat on top of a probe
         # that failed on first live contact (every healthy collection reported
@@ -204,7 +204,7 @@ def test_preflight_does_not_false_alarm_on_numpy_embeddings(monkeypatch):
     """The probe's OWN first live run reported every healthy collection BROKEN:
     `got.get("embeddings") or [...]` calls bool() on a numpy array, which
     raises. A tripwire that fails toward false alarm still fails - and a
-    mocked-chroma suite could not see it, so this pins the real type."""
+    mocked-store suite could not see it, so this pins the real type."""
     cols = [_FakeCol("knowledge_base", 10, knn_ok=True, embeddings="numpy")]
     assert _preflight_with(monkeypatch, cols, [_q()]) is True
 

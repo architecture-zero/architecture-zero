@@ -30,14 +30,14 @@ Sync is idempotent and cheap: a state file holds each page's sha256 and chunk
 count; an unchanged page costs nothing at boot, a changed page is re-embedded
 (its old chunks deleted first, so a shorter page leaves no stale tail), and a
 page removed from the image is removed from the collection. THE STORE IS THE
-WITNESS, the state file only a cache: chroma 0.5.x persists a small
-collection's vectors only at the shutdown flush, so an unclean stop loses them
-while the metadata survives - a sync that trusted its own state would then
-report "unchanged" and every help question would be refused until a page's
-bytes changed. So a page counts as unchanged only when its sha matches AND the
-store holds the chunk count the state recorded, and a sync that wrote flushes
-the vector segments before it returns. Chunks are one per `## ` section,
-heading kept with its body, so a help answer cites the section that answers.
+WITNESS, the state file only a cache: a store that lost or never got the
+rows (a wiped or restored database; until 2026-12-01 also the embedded store's
+unflushed tail after an unclean stop) would leave a sync that trusted its own
+state reporting "unchanged" while every help question was refused until a
+page's bytes changed. So a page counts as unchanged only when its sha matches
+AND the store holds the chunk count the state recorded. Chunks are one per
+`## ` section, heading kept with its body, so a help answer cites the section
+that answers.
 """
 import hashlib
 import json
@@ -206,13 +206,8 @@ def sync(force: bool = False) -> dict:
     for stale in sorted(set(state) - set(seen)):
         database.delete_source(stale, department=HELP_DEPARTMENT)
         removed += 1
-    if ingested or removed:
-        # Persist the vectors NOW rather than at the next graceful stop - the
-        # loss class this module's docstring names.
-        try:
-            database.flush_vector_segments()
-        except Exception as e:
-            log.warning("help_docs: vector flush failed (%s) - the next graceful stop flushes", f"{type(e).__name__}: {e}"[:300])
+    # Every write above is committed when its call returns (the Postgres
+    # store, 2026-12-01): nothing to flush before the state is saved.
     _save_state(seen)
     return {"pages": len(seen), "ingested": ingested, "unchanged": unchanged,
             "removed": removed, "chunks": chunks}

@@ -18,7 +18,7 @@ D. The status write ran after the try: a write that failed left the held text
    failed status write rolls the release back and answers the fixed sentence.
 
 Each FIX case fails on the code before the change; each control passes on it
-too. Run against real in-memory chroma and the fake store (the index fixture).
+too. Run against the real store (Postgres) and the fake store (the index fixture).
 """
 import contextlib
 

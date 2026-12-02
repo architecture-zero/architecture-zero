@@ -727,7 +727,7 @@ def decode_mfa_challenge_token(token: str) -> tuple[int, str]:
 # against it - this can never quietly become a usable credential.
 #
 # Eager, not lazy. Import costs one bcrypt (about 0.4 s, once per process,
-# alongside DB schema init and Chroma boot). A lazily-built dummy would save
+# alongside DB schema init). A lazily-built dummy would save
 # that, at the price of a first-miss that pays hash PLUS verify and a window
 # in which the equalizer does not exist yet - a control that installs itself
 # on first use is a control that is absent exactly once, and "absent exactly

@@ -14,8 +14,8 @@ file's chunks go, its fingerprint goes, the upload stays. The CONTROL passes
 on the code before the change too: a file with no upload of its name is
 removed whole, as before.
 
-The store is test_knowledge_orphan_prune's index fixture, real in-memory
-chroma and the fake, through test_knowledge_sync_reads_through_extractor's
+The store is test_knowledge_orphan_prune's index fixture, the real store
+(Postgres) and the fake, through test_knowledge_sync_reads_through_extractor's
 tree fixture.
 """
 import app.database as database

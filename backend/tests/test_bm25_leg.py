@@ -19,7 +19,7 @@ from app.database import (
 
 
 class FakeCol:
-    """Minimal chroma-collection stand-in: deterministic vector results
+    """Minimal store-collection stand-in: deterministic vector results
     (insertion order), real get/upsert/delete semantics."""
 
     def __init__(self, name, rows):
@@ -205,37 +205,16 @@ def test_union_dedupes_vector_and_lexical_hits(monkeypatch):
 # with a new measurement that clears the baseline - not on theory, however
 # correct.
 
-# -- knn halve-and-retry (small-graph hnswlib refusal) ------------------------
-
-class FussyCol(FakeCol):
-    """Refuses knn queries above a threshold k, like hnswlib on a small graph
-    when the request approaches the index's element count."""
-
-    def __init__(self, name, rows, max_k):
-        super().__init__(name, rows)
-        self.max_k = max_k
-        self.asked = []
-
-    def query(self, query_embeddings, n_results, include):
-        self.asked.append(n_results)
-        if n_results > self.max_k:
-            raise RuntimeError(
-                "Cannot return the results in a contigious 2D array. "
-                "Probably ef or M is too small")
-        return super().query(query_embeddings, n_results, include)
-
-
-def test_knn_retry_halves_k_instead_of_dropping_the_vector_leg(monkeypatch):
-    col = FussyCol("kb_history", _corpus_col().rows, max_k=2)
-    _use(monkeypatch, col)
-    out = query_similar("expedited surcharge", n_results=5)
-    assert out, "halved retry must restore the vector leg, not return nothing"
-    assert col.asked == [3, 1], "k halves from min(fetch_k, count) until accepted"
-
+# -- a failing search (the knn halve-and-retry went 2026-12-01) ----------------
+# _knn halved k and searched again when the embedded index (hnswlib) refused a
+# k near a small graph's size, and test_knn_retry_halves_k_instead_of_dropping
+# _the_vector_leg pinned it. The Postgres store's search is exact and answers
+# any k up to the collection's size, so the retry and its test went with that
+# index (test_real_vector_store.py searches a real store at the chat lane's k).
 
 def test_unrelated_query_errors_do_not_retry_loop_or_crash(monkeypatch):
-    """The original point holds: a failing query must not spin the halving
-    retry or crash the caller.
+    """The original point holds: a failing query must not spin a retry or
+    crash the caller.
 
     The assertion changed. It was `out == []`, which pinned the defect: with
     one collection, a failed query is a TOTAL failure, and [] made an outage

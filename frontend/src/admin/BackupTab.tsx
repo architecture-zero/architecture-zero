@@ -69,7 +69,7 @@ export function BackupTab({ api, headers }: { api: string; headers: () => Record
         <div>
           <p className="text-sm font-medium">On-demand Backup</p>
           <p className="text-xs text-gray-500 mt-1">
-            Snapshots all data (ChromaDB + database) into a compressed archive at{' '}
+            Snapshots all data (the vector store + database) into a compressed archive at{' '}
             <span className="font-mono text-gray-400">/app/data/backups/</span> inside the
             backend container. Archives older than {30} days are pruned automatically.
           </p>

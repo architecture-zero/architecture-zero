@@ -23,8 +23,8 @@ bounded. The CONTROL cases pass before the change too: a corrupt PDF still
 leaves the index as the textless rule says and still answers the upload's
 422; a text file syncs as before while a parser is missing.
 
-The store is test_knowledge_orphan_prune's index fixture, real in-memory
-chroma and the fake, through test_knowledge_sync_reads_through_extractor's
+The store is test_knowledge_orphan_prune's index fixture, the real store
+(Postgres) and the fake, through test_knowledge_sync_reads_through_extractor's
 tree fixture.
 """
 import pytest

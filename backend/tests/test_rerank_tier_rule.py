@@ -277,7 +277,7 @@ def test_control_the_status_self_test_still_reaches_the_vendor(monkeypatch):
 # -- the stamp, at the database seam --------------------------------------------
 
 class _Col:
-    """A chroma collection stand-in with both of query_similar's legs: the
+    """A store collection stand-in with both of query_similar's legs: the
     vector search answers its first rows in order, and get() serves the BM25
     leg (the index build, then the rescued rows' fetch)."""
     def __init__(self, name, rows):

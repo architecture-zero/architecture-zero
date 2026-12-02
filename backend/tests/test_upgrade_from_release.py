@@ -93,13 +93,13 @@ def _plant(db: Path, release: str, people: dict) -> None:
     con.close()
 
 
-def _boot(db: Path, chroma: Path, people: dict) -> tuple[dict, str]:
+def _boot(db: Path, data: Path, people: dict) -> tuple[dict, str]:
     """One boot of today's code on `db`, in an interpreter of its own, with a
     deployment's defaults rather than this suite's."""
     env = {**os.environ,
            "DATABASE_URL": f"sqlite:///{db.as_posix()}",
            "JWT_SECRET_KEY": "the-secret-this-deployment-has-always-had",
-           "CHROMA_PATH": str(chroma),
+           "DATA_DIR": str(data),
            "ENABLE_AUTH": "true",
            "ENABLE_AUDIT_LOG": "true",
            "ALLOW_GUEST_MODE": "false",
@@ -114,10 +114,11 @@ def _boot(db: Path, chroma: Path, people: dict) -> tuple[dict, str]:
     assert lines, (
         f"today's code did not boot on the old database (exit {r.returncode})\n"
         f"{r.stdout[-3000:]}\n{r.stderr[-3000:]}")
-    # The report is the verdict, the way CI reads the junit file: chromadb's
-    # native stack can take the interpreter down at teardown, AFTER the last
-    # line was printed (CONTRIBUTING.md). Any other exit is a failure.
-    assert r.returncode in (0, 134, 139, -6, -11), (
+    # The report is the verdict, and the exit must be clean: until 2026-12-01
+    # chromadb's native stack could take the interpreter down at teardown,
+    # after the last line was printed, and those exits were let through. It
+    # is gone, so any exit but 0 is a failure.
+    assert r.returncode == 0, (
         f"exit {r.returncode} after the report\n{r.stderr[-3000:]}")
     return json.loads(lines[-1][len("REPORT "):]), r.stdout
 
@@ -140,7 +141,7 @@ def upgraded(request, tmp_path_factory):
     _plant(db, request.param, people)
     before = {t: _rows(db, f"SELECT COUNT(*) FROM {t}")[0][0]
               for (t,) in _rows(db, "SELECT name FROM sqlite_master WHERE type='table'")}
-    report, out = _boot(db, home / "chroma", people)
+    report, out = _boot(db, home / "data", people)
     return {"db": db, "home": home, "people": people, "before": before,
             "report": report, "out": out}
 
@@ -235,6 +236,6 @@ def test_a_second_boot_changes_nothing_more(upgraded):
     # with the token that rotation left, which this file never saw - so the
     # second boot is handed a token that is no longer valid, and only its
     # sweeps are read.
-    _, out = _boot(db, upgraded["home"] / "chroma", upgraded["people"])
+    _, out = _boot(db, upgraded["home"] / "data", upgraded["people"])
     assert [_rows(db, q) for q in watched] == first
     assert "sweep: encrypted" not in out and "fk orphan sweep" not in out

@@ -278,7 +278,7 @@ def test_a_dispatched_job_runs_and_releases(monkeypatch):
 
 def test_a_crash_that_escapes_the_worker_still_fails_the_row(monkeypatch):
     """_run_ingest fails its own row for anything raised inside its try, but
-    an exception raised inside one of its except clauses (a chroma delete
+    an exception raised inside one of its except clauses (a store delete
     failing in the quarantine backstop) escapes it - Python does not route an
     exception from one handler to a sibling - and on a pool thread it lands
     in a Future nobody reads. The thread's own wrapper is the last handler:

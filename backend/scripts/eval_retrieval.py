@@ -2,13 +2,16 @@
 
 This is the codified valid runner for retrieval recall numbers outside the
 app UI. The measurement lesson behind it: an eval running as a SECOND python
-process against Chroma can see a different index view than the app process
-that owns it - phantom misses that the live pipeline retrieves at rank 1
-minutes later. Rule: eval numbers only count from runs with same-process
-visibility verification (or the in-app path). The pre-flight below IS that
-verification: this process confirms every expected source is visible to ITS
-OWN Chroma handle, with chunk counts, BEFORE scoring. If any expected source
-is invisible, it exits 2 and the numbers do not count.
+process against the embedded store of the time could see a different index
+view than the app process that owned it - phantom misses that the live
+pipeline retrieved at rank 1 minutes later. Since 2026-12-01 the store is
+Postgres, one database every process reads alike, so that class is closed;
+the rule stands anyway, because what it checks still decides whether a
+number means anything: eval numbers only count from runs with visibility
+verification (or the in-app path). The pre-flight below IS that
+verification: this process confirms every expected source is visible to the
+store it reads, with chunk counts, BEFORE scoring. If any expected source is
+invisible, it exits 2 and the numbers do not count.
 
 Scoring is the app's own (_score_retrieval) over the app's own pipeline
 (app.rerank.retrieve) with the app's own question set (EvalQuestion) -
@@ -272,8 +275,8 @@ def fetch_questions():
 
 
 def preflight(questions) -> bool:
-    """Verify every expected source is visible to THIS process's Chroma
-    handle. Prints the marker-source chunk counts; returns False if anything
+    """Verify every expected source is visible to THIS process's vector
+    store handle. Prints the marker-source chunk counts; returns False if anything
     expected is invisible (then the run's numbers must not be trusted) -
     unless the owner retired it (RETIRED_SOURCES), which is printed with its
     ruling."""
@@ -307,42 +310,43 @@ def preflight(questions) -> bool:
         return False
     print("pre-flight clean: every expected source is visible.")
 
-    # KNN HEALTH PROBE. The visibility check above is col.get, which can stay
-    # green for weeks while a collection's HNSW index is dead to search - knn
-    # refuses even k=1, every layer fails open, the eval silently runs
-    # WITHOUT that collection, and the score moves with nothing errored.
-    # Visibility is not retrievability: probe every non-empty collection with
-    # an actual knn query (using one of its own stored embeddings, so the
-    # probe cannot fail on dimension) and refuse to measure if any index
-    # cannot search.
-    from app.database import client, collection_metadata
+    # KNN HEALTH PROBE. The visibility check above is col.get, and a get can
+    # answer while a search cannot: on the embedded store of 2026-08 a
+    # collection's HNSW index stayed dead to search for weeks while every get
+    # was green - knn refused even k=1, every layer failed open, the eval ran
+    # WITHOUT that collection, and the score moved with nothing errored. On
+    # Postgres (2026-12-01) a get and a search read the same rows, but a
+    # search can still fail where a get does not (the pgvector extension
+    # gone, a vector of another width). Visibility is not retrievability:
+    # probe every non-empty collection with an actual search (using one of
+    # its own stored embeddings, so the probe cannot fail on dimension) and
+    # refuse to measure if any collection cannot search.
+    from app.database import client
     print("=== PRE-FLIGHT 2: knn search health per collection ===")
     broken = []
-    for col_info in client.list_collections():
-        col = client.get_or_create_collection(name=col_info.name,
-                                              metadata=collection_metadata())
+    for col in client.list_collections():
         n = col.count()
         if not n:
             continue
         try:
             got = col.get(limit=1, include=["embeddings"])
-            # NEVER `or` on this: chroma returns embeddings as a numpy array,
-            # and bool(ndarray) raises - which would make THIS probe report
-            # every healthy collection as BROKEN (tests mock chroma, so only
-            # a live run catches it). Mirror the app's own `is not None`
-            # handling (database.py rescue leg).
+            # NEVER `or` on this: the store returns embeddings as a numpy
+            # array, and bool(ndarray) raises - which made THIS probe report
+            # every healthy collection as BROKEN on its first live run (the
+            # suite's stand-in returned a list). Mirror the app's own
+            # `is not None` handling (database.py rescue leg).
             embs = got.get("embeddings")
             emb = (list(embs[0]) if embs is not None and len(embs)
                    else [0.0] * 768)
             col.query(query_embeddings=[emb], n_results=min(5, n))
-            print(f"  OK      {col_info.name:<24} ({n} chunks)")
+            print(f"  OK      {col.name:<24} ({n} chunks)")
         except Exception as e:
-            print(f"  BROKEN  {col_info.name:<24} ({n} chunks): {e}")
-            broken.append(col_info.name)
+            print(f"  BROKEN  {col.name:<24} ({n} chunks): {e}")
+            broken.append(col.name)
     if broken:
         print(f"\nPRE-FLIGHT FAILED: {len(broken)} collection(s) refuse knn search "
-              f"({broken}). Retrieval would silently run WITHOUT them. Rebuild "
-              f"the collection(s) before measuring.")
+              f"({broken}). Retrieval would silently run WITHOUT them. Find why "
+              f"(the backend's log names the error) before measuring.")
         return False
     print("knn probe clean: every non-empty collection can actually search.")
     return True

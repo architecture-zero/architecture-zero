@@ -13,8 +13,8 @@ with text as usual. The CONTROL cases pass on the code before the change too:
 an upload of the same name keeps its chunks, a file with text is untouched,
 and a docs/ file whose name an empty one shares keeps its source.
 
-The store is test_knowledge_orphan_prune's index fixture, real in-memory
-chroma and the fake, through test_knowledge_sync_reads_through_extractor's
+The store is test_knowledge_orphan_prune's index fixture, the real store
+(Postgres) and the fake, through test_knowledge_sync_reads_through_extractor's
 tree fixture.
 """
 import pytest

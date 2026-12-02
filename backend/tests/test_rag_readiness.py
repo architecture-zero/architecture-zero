@@ -28,8 +28,9 @@ first pass came one interval in).
 
 Every collection, at the k a question asks (2026-10-09): the probe searched the
 first populated collection only, at k=1, so a derived instance read ready for
-hours while its main collection refused every question's k (hnswlib, near the
-index's size) - the probe never asked it that - and a sick collection anywhere
+hours while its main collection refused every question's k (the embedded
+index of the time, near its size) - the probe never asked it that - and a sick
+collection anywhere
 but first was never searched at all. The tests in that section
 fail on the code before it for the behavioral reason: a sick second collection
 read ready, every search asked for 1, the help collection was never searched,
@@ -54,14 +55,18 @@ _HELP = getattr(db, "HELP_COLLECTION", None)
 # The k query_similar asks each collection for when the chat lane retrieves
 # (RERANK_FETCH candidates) - written out, not read from the module under test.
 _SERVING_K = max(RERANK_FETCH * 2, 10)
+# A search refused above some k. The embedded store of 2026-10 refused a k
+# near a small index's size with these words (hnswlib); the exact Postgres
+# store (2026-12-01) refuses none, but a collection that cannot answer the k
+# a question asks must still read as not ready, whatever the cause.
 _REFUSED = "Cannot return the results in a contigious 2D array. Probably ef or M is too small"
 
 
 class _Col:
     def __init__(self, name="knowledge_base", n=3, query_error=None, max_k=None):
         self.name, self._n, self._query_error = name, n, query_error
-        # hnswlib's refusal of a k near a small index's size, above max_k
-        # (max_k=0: the index refuses every k - dead to search).
+        # A refusal of any k above max_k (max_k=0: the collection refuses
+        # every k - dead to search).
         self._max_k = max_k
         self.queried, self.included, self.asked = [], [], []
 
@@ -524,9 +529,10 @@ def test_a_sick_collection_that_is_not_first_is_not_ready(
     assert sc.rag_status()["reason"] == "vector_search_failed"
     assert "rag_down" in lane
     assert first.asked and sick.asked
-    if "max_k" in sick_kw:
-        # Halved down to k=1 the way a question's search is, then given up.
-        assert sick.asked[-1] == 1 and sick.asked == sorted(sick.asked, reverse=True)
+    # Asked once, at the k a question asks: the search is exact since
+    # 2026-12-01 and nothing halves k and asks again (it halved down to 1
+    # against the embedded store's refusals until then).
+    assert sick.asked == [min(30, _SERVING_K)]
     assert "kb_finance" not in client.get("/api/health/ready").text
 
 
@@ -548,12 +554,15 @@ def test_each_collection_is_searched_at_the_k_a_question_asks(
     assert big.asked == [_SERVING_K]
 
 
-def test_an_index_that_refuses_the_serving_k_reads_as_a_question_would(
+def test_a_collection_that_refuses_the_serving_k_reads_as_a_question_would(
         client, monkeypatch, lane, tmp_path, caplog):
-    """The incident's index: 92 chunks, refusing a k near its size and
-    accepting half. A question's search halves k and is answered; the probe
-    runs the same search, so it agrees - ready - and the refusal is logged
-    under the probe's own name. With the old k=1 it was never asked at all."""
+    """The incident's shape: 92 chunks, refusing the k a question asks. The
+    probe runs the search a question runs, at that k, so it reads what a
+    question would get. Until 2026-12-01 a question's search halved k on the
+    embedded index's refusal and was answered, and this pinned the probe
+    agreeing (ready). The search is exact now and halves nothing: a question
+    asked of such a collection fails, so the probe reads not ready, and names
+    the collection in the log. With the old k=1 it was never asked at all."""
     col = _Col(n=92, max_k=46)
     monkeypatch.setattr(db, "client", _Client([col]))
     _vector(monkeypatch)
@@ -561,11 +570,12 @@ def test_an_index_that_refuses_the_serving_k_reads_as_a_question_would(
     with caplog.at_level(logging.WARNING, logger="database"):
         _timer_pass(str(tmp_path))
     status, checks = _ready(client)
-    assert status == 200 and checks["rag"] == "ok"
-    assert col.asked == ([k0, k0 // 2] if k0 > 46 else [k0])
+    assert col.asked == [k0]
     if k0 > 46:
-        assert any(r.getMessage().startswith("probe_retrieval_lane: knowledge_base knn refused")
-                   for r in caplog.records)
+        assert status == 503 and checks["rag"] == "error"
+        assert any("knowledge_base" in m for m in _search_failures(caplog))
+    else:
+        assert status == 200 and checks["rag"] == "ok"
 
 
 @pytest.mark.skipif(not _HELP, reason="no help collection on this surface")

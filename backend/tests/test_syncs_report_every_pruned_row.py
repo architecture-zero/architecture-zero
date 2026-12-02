@@ -10,8 +10,8 @@ source with its chunks summed over its departments, the same shape
 ({"status": "pruned", "chunks": n}): the boot's _report_sync counts one
 pruned source per key, as before.
 
-The store is test_knowledge_orphan_prune's index fixture, real in-memory
-chroma and the fake, through test_knowledge_sync_reads_through_extractor's
+The store is test_knowledge_orphan_prune's index fixture, the real store
+(Postgres) and the fake, through test_knowledge_sync_reads_through_extractor's
 tree fixture. The source's department is set here, not read from the
 deployment's routing settings.
 """

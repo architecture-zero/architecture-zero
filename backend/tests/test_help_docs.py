@@ -105,10 +105,8 @@ def store(state_dir):
 
     with patch.object(help_docs.database, "add_documents_batch", side_effect=_add) as add, \
          patch.object(help_docs.database, "delete_source", side_effect=_delete) as delete, \
-         patch.object(help_docs.database, "list_sources", side_effect=_list), \
-         patch.object(help_docs.database, "flush_vector_segments",
-                      return_value={"flushed": 1, "clean": 0, "errors": 0}) as flush:
-        yield {"added": added, "add": add, "delete": delete, "flush": flush}
+         patch.object(help_docs.database, "list_sources", side_effect=_list):
+        yield {"added": added, "add": add, "delete": delete}
 
 
 def test_sync_ingests_once_and_skips_unchanged_pages(state_dir, store):
@@ -118,12 +116,9 @@ def test_sync_ingests_once_and_skips_unchanged_pages(state_dir, store):
     assert store["add"].call_count == first["pages"]
     # the page's old chunks go first, so a shorter rewrite leaves no tail
     assert store["delete"].call_count == first["pages"]
-    # a sync that wrote persists the vectors now, not at the next graceful stop
-    assert store["flush"].call_count == 1
     second = help_docs.sync()
     assert second["ingested"] == 0 and second["unchanged"] == first["pages"]
     assert store["add"].call_count == first["pages"]
-    assert store["flush"].call_count == 1          # nothing written, nothing flushed
     assert (state_dir / "help_sync_state.json").is_file()
 
 

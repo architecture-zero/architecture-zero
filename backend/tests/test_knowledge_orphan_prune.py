@@ -19,9 +19,7 @@ purge are unchanged.
 """
 import hashlib
 
-import chromadb
 import pytest
-from chromadb.config import Settings as _RealSettings
 
 import app.database as database
 import app.ingest_sync as ingest_mod
@@ -57,15 +55,15 @@ def deletions(monkeypatch):
 
 
 class _FakeCol:
-    """The slice of a chroma collection database.py uses here, with chroma's
-    filter semantics for the two `where` shapes it sends (a field equality and
+    """The slice of a store collection database.py uses here, with the
+    store's filter semantics for the two `where` shapes it sends (a field equality and
     an $and of them). Anything else raises rather than guessing."""
 
     def __init__(self, name):
         self.name = name
         self._rows: dict[str, tuple[str, dict]] = {}
         # The vectors, kept beside the rows and returned when a get includes
-        # "embeddings", as chroma does (2026-10-29): a restamp that writes a
+        # "embeddings", as the store does (2026-10-29): a restamp that writes a
         # kept row whole reuses its stored vector instead of re-embedding.
         self._embs: dict[str, list | None] = {}
 
@@ -81,7 +79,7 @@ class _FakeCol:
         return meta.get(key) == want
 
     def add(self, ids, documents, metadatas, embeddings=None):
-        # chroma 0.5's add skips an id already stored (the row stays as it
+        # The store's add skips an id already stored (the row stays as it
         # was); test_the_stores_add_keeps_a_stored_id pins it on both legs.
         for n, (i, d, m) in enumerate(zip(ids, documents, metadatas)):
             if i not in self._rows:
@@ -89,7 +87,7 @@ class _FakeCol:
             self._rows.setdefault(i, (d, dict(m)))
 
     def upsert(self, ids, documents, metadatas, embeddings=None):
-        # chroma 0.5's upsert on a stored id MERGES metadata as update does (a
+        # The store's upsert on a stored id MERGES metadata as update does (a
         # key the new metadata omits is kept) - probed on the in-memory store
         # 2026-10-29. Replacing the row here hid that an /api/ingest over a
         # file-synced id kept the from_file stamp.
@@ -100,7 +98,7 @@ class _FakeCol:
                 self._embs[i] = list(embeddings[n])
 
     def update(self, ids, metadatas=None, documents=None, embeddings=None):
-        # chroma 0.5's update as its API behaves, which the upload's re-stamp
+        # The store's update as its API behaves, which the upload's re-stamp
         # is written against: the given metadata MERGES into the stored row (a
         # key it omits is kept), a None value is refused, and an id that is not
         # stored is skipped.
@@ -155,21 +153,15 @@ class _FakeClient:
 @pytest.fixture(params=["fake", "real"])
 def index(request, monkeypatch):
     """The vector store behind database.py's seams, for the cases whose point
-    is the metadata the store actually holds - run twice: once against real
-    in-memory chroma, once against _FakeClient. The real run is the realism
-    pin; the fake one runs on a host whose application-control policy refuses
-    chroma's native index library, where the real run cannot start. Real
-    wiring as in test_legacy_key_purge.py: conftest patches the chromadb
-    namespace, so the real Settings comes from chromadb.config; the in-memory
-    System is shared per settings, so start from (and leave) no collections
-    of these names."""
+    is the metadata the store actually holds - run twice: once against the
+    real store (Postgres with pgvector, conftest's vector_store fixture; real
+    in-memory chromadb until 2026-12-01), once against _FakeClient. The real
+    run is the realism pin, and the fake's rules are checked against it
+    (test_the_stores_add_keeps_a_stored_id); the fake one runs where no
+    database is reachable. Start from (and leave) no collections of these
+    names."""
     if request.param == "real":
-        # A fresh System per test, as test_chroma_maintenance.py does: the
-        # in-memory System is cached per settings, so no state carries over.
-        from chromadb.api.shared_system_client import SharedSystemClient
-        SharedSystemClient.clear_system_cache()
-        store = chromadb.EphemeralClient(
-            settings=_RealSettings(is_persistent=False, anonymized_telemetry=False))
+        store = request.getfixturevalue("vector_store")
     else:
         store = _FakeClient()
     names = (database.GLOBAL_COLLECTION, database.HELP_COLLECTION, "kb_restricted")
@@ -183,14 +175,9 @@ def index(request, monkeypatch):
 
     drop_all()
     monkeypatch.setattr(database, "client", store)
-    # The production metadata, as every real collection is created with
-    # (collection_metadata). list_sources creates the collection with it, so a
-    # stand-in asking for other metadata on the same name made real chroma
-    # refuse every later call - the end-to-end test's first sync errored.
     monkeypatch.setattr(database, "_get_collection",
                         lambda department=None: store.get_or_create_collection(
-                            database._collection_name(department),
-                            metadata=database.collection_metadata()))
+                            database._collection_name(department)))
     monkeypatch.setattr(database, "_embed_batch", lambda texts: [EMBEDDING] * len(texts))
     yield store
     drop_all()
@@ -355,10 +342,10 @@ def test_the_admin_endpoint_forces_past_the_cap(client, admin_headers, kdir, del
 
 def test_the_stores_add_keeps_a_stored_id(index):
     """add on an id already stored leaves that row as it was - text and
-    metadata - in real chroma, so the fake does the same (2026-10-29; it
+    metadata - in the real store, so the fake does the same (2026-10-29; it
     replaced the row, which no writer here relies on: every index write goes
     through upsert or update, and the cases' add calls seed fresh ids). The
-    fake's upsert and update merge as chroma's do; this is the third write
+    fake's upsert and update merge as the store's do; this is the third write
     shape, pinned on both legs."""
     gen = index.create_collection(database.GLOBAL_COLLECTION)
     gen.add(ids=["x"], documents=["The first text."],
@@ -574,12 +561,9 @@ def test_a_knowledge_file_deleted_while_down_is_pruned_by_the_startup_sync(
     fingerprint go; the other file is untouched.
 
     The collection is created first, bare, as this file's other real-store
-    cases do (2026-10-29): the in-memory store refuses the production
-    collection metadata on CREATE (its hnsw persistence keys are the
-    persistent index's), and the sync's first write then failed inside
-    chroma's segment lookup - the "harness-only StopIteration" this real leg
-    was skipped for. get_or_create on an existing collection does not
-    re-validate them; the production settings are unchanged."""
+    cases do (2026-10-29; the in-memory chromadb of the time refused the
+    production collection metadata on create, which the Postgres store has
+    none of)."""
     index.create_collection(database.GLOBAL_COLLECTION)
     k = tmp_path / "knowledge"
     k.mkdir()
@@ -679,9 +663,7 @@ def test_an_upload_that_reuses_a_deleted_files_chunk_ids_owns_them(
     prune keeps it. The plain orphan beside it still prunes (the control).
 
     The collection is created first, bare, as this file's other real-store
-    cases do: the in-memory store refuses the production collection metadata
-    on CREATE (its hnsw persistence keys are the persistent index's), and
-    get_or_create on an existing collection does not re-validate them."""
+    cases do."""
     index.create_collection(database.GLOBAL_COLLECTION)
     k = tmp_path / "knowledge"
     k.mkdir()
@@ -815,7 +797,7 @@ def test_a_release_that_fails_after_the_restamp_puts_the_reused_rows_back(
     release snapshots the reused rows' metadata before the restamp and the
     rollback writes it back. The held text is one hot chunk, so the file
     sync's row carries every key the release writes; a key the restamp adds
-    to a row that lacked it stays (chroma's update merges and refuses None)."""
+    to a row that lacked it stays (the store's update merges and refuses None)."""
     from app import corpus_scan
     from app.chunking import chunk_plain
     from app.db import get_session
@@ -949,7 +931,7 @@ def test_the_restamp_rewrites_only_a_row_whose_provenance_is_not_the_writers(
         monkeypatch, index):
     """The knowledge file sync passes every id it kept, and a long file keeps
     thousands: rewriting each one on every sync is a write per unchanged
-    chunk, and the pinned chroma refuses one update over its max batch size.
+    chunk, and a call is best kept a bounded size.
     So the restamp reads the kept rows first and rewrites only a row whose
     from_file stamp or trust tier is not the writer's, and it reads and
     writes in EMBED_BATCH_SIZE slices (2026-10-29)."""
@@ -995,8 +977,7 @@ def test_control_an_upload_named_like_a_deleted_knowledge_file_survives(
     k = tmp_path / "knowledge"
     k.mkdir()
     (k / "shipping.md").write_text("## Shipping\n\nTwo to five days.\n", encoding="utf-8")
-    gen = index.create_collection(database.GLOBAL_COLLECTION,
-                                        metadata={"hnsw:space": "cosine"})
+    gen = index.create_collection(database.GLOBAL_COLLECTION)
     gen.add(ids=["up1", "up2", "mix-up", "mix-file"],
             documents=["Uploaded policy.", "More of it.", "An uploaded faq.", "The faq file."],
             metadatas=[{"source": "policy.md", "chunk": 0, "trust": "curated"},

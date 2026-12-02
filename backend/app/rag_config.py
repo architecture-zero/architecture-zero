@@ -8,7 +8,8 @@ Values stay env-overridable (a deploy can tune without a code change); the
 default is the canonical documented reference.
 
 Deliberately dependency-free (only `os` and `re`) so an offline doc
-generator can import it without pulling chromadb / fastembed / requests.
+generator can import it without pulling the vector store's driver, fastembed
+or requests.
 """
 import os
 import re
@@ -29,18 +30,9 @@ def _env_tuple(name: str, default: str) -> tuple[str, ...]:
 # --- Embeddings ---
 EMBED_MODEL = os.getenv("EMBED_MODEL", "nomic-embed-text")
 
-# --- Chroma HNSW persistence ---
-# chroma 0.5.x writes a collection's HNSW binary to disk only after
-# `hnsw:sync_threshold` consumed records (default 1000) and never on close,
-# while the WAL purges as soon as consumption is recorded - so an unclean stop
-# permanently loses every vector since the last flush while sqlite metadata
-# survives. A collection that stays under the threshold never flushes at all.
-# Low threshold = small hard-kill blast radius; batch_size must come down with
-# it because a persist only fires when a batch is applied. Applied at creation
-# only - 0.5.x cannot modify hnsw params on an existing collection; adopting
-# new values on an existing collection requires an export/drop/re-add rebuild.
-HNSW_SYNC_THRESHOLD = env_int("HNSW_SYNC_THRESHOLD", "50")
-HNSW_BATCH_SIZE     = env_int("HNSW_BATCH_SIZE", "25")
+# (HNSW_SYNC_THRESHOLD and HNSW_BATCH_SIZE, the embedded chromadb index's
+# flush settings, went with that store on 2026-12-01: the Postgres store
+# commits every write when the call returns and keeps no index to flush.)
 
 # --- Hybrid retrieval fusion (vector + BM25) ---
 # Final score = VECTOR_WEIGHT * norm_vector + BM25_WEIGHT * norm_bm25.
@@ -102,8 +94,8 @@ RECENCY_FLOOR          = env_float("RECENCY_FLOOR", "0.7")
 
 
 # --- Access-tier retrieval scoping ---
-# Minimum clearance LEVEL required to retrieve from each KB department (Chroma
-# collection). app/rerank.retrieve drops any department whose min-level
+# Minimum clearance LEVEL required to retrieve from each KB department (vector
+# store collection). app/rerank.retrieve drops any department whose min-level
 # exceeds the caller's level, so a lower tier cannot pull higher-tier content
 # into an answer - including a query-ROUTED department (history routing must
 # not bypass tiers). Levels are the rungs in app/permissions.ROLE_LEVELS

@@ -329,8 +329,8 @@ def test_the_module_imports_nothing_that_opens_anything():
 # In a fresh interpreter, because import is where most of these are read: the
 # constant a module consults is bound once, when the module loads. The child
 # gets its own database file, log and data directories, so it never opens the
-# running suite's, and `import chromadb` finds a stand-in there as conftest
-# stands one in for the client. It imports the whole app as a start does,
+# running suite's; the vector store's client connects on its first call, never
+# at import, so the child needs no database for it. It imports the whole app as a start does,
 # then reports every row's constant and three behaviours a constant is only a
 # name for: whether the sign-in layer refuses a request with no credential
 # (the layer's own answer - a route's own guard answers in other words, and
@@ -339,8 +339,6 @@ def test_the_module_imports_nothing_that_opens_anything():
 
 _PROBE = "\n".join((
     "import importlib, json, os, sys",
-    "from unittest.mock import MagicMock",
-    "sys.modules['chromadb'] = MagicMock(name='chromadb')",
     f"import {PURGE[0]}",
     "purged = []",
     f"{PURGE[0]}.{PURGE[1]} = lambda *a, **k: purged.append(a)",
@@ -373,14 +371,14 @@ def _fresh_start(tmp_path, values: dict, code: str = _PROBE):
     """Run `code` in a new interpreter whose on/off settings are exactly
     `values` (a row left out is unset); the finished process."""
     env = {k: v for k, v in os.environ.items() if k not in ROWS and k != "PROVIDER"}
-    for sub in ("data", "logs", "models", "chroma"):
+    for sub in ("data", "logs", "models"):
         (tmp_path / sub).mkdir(exist_ok=True)
     env.update({
         "DATABASE_URL": f"sqlite:///{(tmp_path / 'data' / 'fresh-start.db').as_posix()}",
         "HISTORY_DB_PATH": str(tmp_path / "data" / "history.db"),
         "LOG_DIR": str(tmp_path / "logs"), "DATA_DIR": str(tmp_path / "data"),
         "BACKUP_STATUS_DIR": str(tmp_path / "data"), "BOOT_HISTORY_DIR": str(tmp_path / "data"),
-        "HELP_SYNC_STATE_DIR": str(tmp_path / "data"), "CHROMA_PATH": str(tmp_path / "chroma"),
+        "HELP_SYNC_STATE_DIR": str(tmp_path / "data"),
         "FASTEMBED_CACHE": str(tmp_path / "models"),
         "KB_DIR": str(tmp_path / "data"), "EVIDENCE_STATUS_DIR": str(tmp_path / "data"),
         "JWT_SECRET_KEY": "a-secret-for-the-fresh-start-probe-only",

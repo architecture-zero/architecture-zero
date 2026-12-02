@@ -13,7 +13,7 @@ text is deleted before the error goes on (held means not searchable comes
 first); the put-back's first version left it there. The CONTROL cases pass
 on both versions; one pins what is left, which the docstring explains: a
 wider row is absent between its delete and its second write, so a write
-that fails there loses it. Run on real in-memory chroma and the fake store
+that fails there loses it. Run on the real store (Postgres) and the fake store
 (the index fixture).
 """
 import pytest

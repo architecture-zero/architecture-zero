@@ -38,7 +38,9 @@ STARTUP_ORDER = [
     "_system_prompt_divergence_on_startup",
     "startup_tasks",
 ]
-SHUTDOWN_ORDER = ["_flush_chroma_on_shutdown"]
+# The one shutdown hook flushed the embedded chromadb's HNSW tail until
+# 2026-12-01; it closes the vector store's idle connections since.
+SHUTDOWN_ORDER = ["_close_vector_store_on_shutdown"]
 
 
 def _hook(calls, name, fail=False):

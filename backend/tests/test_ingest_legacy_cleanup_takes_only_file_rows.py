@@ -14,8 +14,8 @@ rows in general go, an upload of the same name there stays. The CONTROL passes
 on the code before the change too: legacy rows with no upload of the name are
 removed as before.
 
-The store is test_knowledge_orphan_prune's index fixture, real in-memory
-chroma and the fake, through test_knowledge_sync_reads_through_extractor's
+The store is test_knowledge_orphan_prune's index fixture, the real store
+(Postgres) and the fake, through test_knowledge_sync_reads_through_extractor's
 tree fixture.
 """
 import pytest

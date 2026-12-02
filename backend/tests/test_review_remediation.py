@@ -141,18 +141,21 @@ def test_startup_ingest_flag_is_set_before_the_task_is_scheduled(monkeypatch):
     runtime_config._startup_ingest_active = False
 
 
-# -- Backup covers the vector store, not only the app databases ----------------
+# -- Backup covers a .sqlite3 store, not only the app databases ----------------
 
-def test_backup_uses_the_sqlite_api_for_chromas_store_too():
-    """CHROMA_PATH resolves into the same directory the backup walks, and
-    chroma names its store chroma.sqlite3. Matching only `.db` sent it to
-    copy2 - copied live and mid-write - while the -wal skip dropped its most
-    recent commits. Restores came back torn and nothing said so."""
+def test_backup_uses_the_sqlite_api_for_a_sqlite3_store_too():
+    """The embedded vector store of the releases before 2026-12-01 kept
+    chroma.sqlite3 in the directory the backup walks, and a data directory
+    from one of them still holds it, the only copy of that store until it is
+    moved. Matching only `.db` sent it to copy2 - copied live and mid-write -
+    while the -wal skip dropped its most recent commits. Restores came back
+    torn and nothing said so. (The Postgres store goes into the archive as
+    its own dump: test_backup_vector_dump.py.)"""
     import inspect
     from app.routers import admin as m   # run_backup moved with the admin routes
     src = inspect.getsource(m.run_backup)
     assert '(".db", ".sqlite3")' in src, (
-        "the backup extension check no longer covers chroma's sqlite store")
+        "the backup extension check no longer covers a .sqlite3 store")
 
 
 # -- Duplicate usernames answer cleanly ----------------------------------------

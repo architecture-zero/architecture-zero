@@ -29,12 +29,10 @@ LINES = {
 
 # The module whose import writes the lines, in a fresh interpreter: the lines
 # are written once, when it loads. The child gets its own database file and
-# log directory, and a stand-in for the vector store as conftest gives the
-# suite.
+# log directory; the vector store's client connects on its first call, never
+# at import, so the child needs no database for it.
 _IMPORT = "\n".join((
     "import sys",
-    "from unittest.mock import MagicMock",
-    "sys.modules['chromadb'] = MagicMock(name='chromadb')",
     "import app.runtime_config",
     "print('IMPORTED')",
 ))
@@ -43,7 +41,7 @@ _IMPORT = "\n".join((
 def _import_with(tmp_path, name: str, value: str):
     env = {k: v for k, v in os.environ.items() if k not in LINES}
     for var in ("DATA_DIR", "BACKUP_STATUS_DIR", "BOOT_HISTORY_DIR", "HELP_SYNC_STATE_DIR",
-                "EVIDENCE_STATUS_DIR", "CHROMA_PATH", "FASTEMBED_CACHE", "KB_DIR"):
+                "EVIDENCE_STATUS_DIR", "FASTEMBED_CACHE", "KB_DIR"):
         env[var] = str(tmp_path / var.lower())
     env["LOG_DIR"] = str(tmp_path / "logs")
     env["DATABASE_URL"] = f"sqlite:///{(tmp_path / 'the.db').as_posix()}"

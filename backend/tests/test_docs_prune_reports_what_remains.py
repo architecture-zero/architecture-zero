@@ -12,8 +12,8 @@ listed with the rows left. The CONTROL passes on the code before the change
 too: a dry run removes nothing, so it lists everything still indexed, as
 before.
 
-The store is test_knowledge_orphan_prune's index fixture, real in-memory
-chroma and the fake, through test_knowledge_sync_reads_through_extractor's
+The store is test_knowledge_orphan_prune's index fixture, the real store
+(Postgres) and the fake, through test_knowledge_sync_reads_through_extractor's
 tree fixture.
 """
 import app.database as database

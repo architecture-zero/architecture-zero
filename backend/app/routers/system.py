@@ -94,7 +94,7 @@ def health_ready():
     # cannot see a crash loop - a process that dies every few minutes still
     # answers 200 in between, which is how upstream lost 10.5 hours to 97
     # restarts with zero alerts on 2026-08-20. Cheap and inert by design: reads
-    # a small JSON file, never touches Chroma, so the probe can never become the
+    # a small JSON file, never touches the vector store, so the probe can never become the
     # outage (that incident's own finding was that an in-process write probe
     # WOULD be the segfault). The word comes from az_core/boot_history.py, which
     # also logs it when it changes (never per request): "looping (N boots/Ws)"

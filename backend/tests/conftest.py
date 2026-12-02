@@ -24,8 +24,8 @@ os.environ["CORS_ORIGIN"] = "*"
 # probe pass mid-test. test_self_check.py drives the loop itself.
 os.environ["SELF_CHECK_INTERVAL_SECONDS"] = "0"
 # Nor does the boot's background sync run (2026-10-29): the session client's
-# startup launched it in executor threads - the SQL-only stages, chroma
-# maintenance, the knowledge and docs syncs with their orphan prunes, the help
+# startup launched it in executor threads - the SQL-only stages, the vector
+# store's boot read, the knowledge and docs syncs with their orphan prunes, the help
 # pages and system records, then the knowledge watcher - and they ran against
 # whatever a test had monkeypatched at that moment, so the admin prune
 # endpoint's dry-run test could see the boot's docs prune take its patched
@@ -34,21 +34,19 @@ os.environ["SELF_CHECK_INTERVAL_SECONDS"] = "0"
 # sync calls it itself. A test that needs the boot sync opts in with
 # monkeypatch.setenv. Pinned by test_boot_sync_in_suite.py.
 os.environ["BOOT_BACKGROUND_SYNC"] = "false"
-# Isolate every data-path derivation (ingest-state file) from the real
-# backend/data dir - the chroma CLIENT is mocked below, but path-based code
-# would otherwise touch real files.
-os.environ["CHROMA_PATH"] = tempfile.mkdtemp(prefix="test-chroma-")
 # Every path this app defaults under /app is a real directory on a
 # workstation - C:/app on Windows - and the suite wrote there: each test boot
 # into the boot history (which a later readiness check reads as a crash
 # loop), a rotating 10 MB log, the help sync's state, a model cache. One temp
-# root for all of them (2026-10-08); a value a run sets itself is kept.
+# root for all of them (2026-10-08); a value a run sets itself is kept. (The
+# vector store's own folder was one of them until 2026-12-01: the store is a
+# Postgres database now, mocked below, and keeps no files here.)
 _TEST_APP_ROOT = tempfile.mkdtemp(prefix="test-app-")
-for _sub in ("data", "logs", "models", "chroma"):
+for _sub in ("data", "logs", "models"):
     os.makedirs(os.path.join(_TEST_APP_ROOT, _sub), exist_ok=True)
 _TEST_APP_PATHS = (("DATA_DIR", "data"), ("BACKUP_STATUS_DIR", "data"),
                    ("BOOT_HISTORY_DIR", "data"), ("HELP_SYNC_STATE_DIR", "data"),
-                   ("EVIDENCE_STATUS_DIR", "data"), ("CHROMA_PATH", "chroma"),
+                   ("EVIDENCE_STATUS_DIR", "data"),
                    ("HISTORY_DB_PATH", os.path.join("data", "history.db")),
                    ("LOG_DIR", "logs"), ("FASTEMBED_CACHE", "models"))
 # Named, so a test that runs a host script can hand it a host's environment.
@@ -59,7 +57,12 @@ for _var, _rel in _TEST_APP_PATHS:
 from unittest.mock import MagicMock, patch
 import pytest
 
-# -- Mock chromadb before app.database imports it -----------------------------
+# -- Stand in for the vector store before app.database builds its client ------
+# The suite's default store holds nothing and answers every call: a test whose
+# point is what a store actually HOLDS uses the vector_store fixture below,
+# a real Postgres with pgvector. The client is built lazily and connects to
+# nothing, but the stand-in goes in first anyway, so no test can reach a
+# database it did not ask for.
 _mock_col = MagicMock()
 _mock_col.count.return_value = 0
 _mock_col.query.return_value = {"documents": [[]], "metadatas": [[]], "distances": [[]]}
@@ -67,12 +70,14 @@ _mock_col.get.return_value = {"ids": [], "metadatas": []}
 _mock_col.upsert.return_value = None
 _mock_col.delete.return_value = None
 
-_mock_chroma_instance = MagicMock()
-_mock_chroma_instance.get_or_create_collection.return_value = _mock_col
-_mock_chroma_instance.list_collections.return_value = []
+_mock_store_instance = MagicMock()
+_mock_store_instance.get_or_create_collection.return_value = _mock_col
+_mock_store_instance.list_collections.return_value = []
+_mock_store_instance.summary.return_value = {}
 
-patch("chromadb.PersistentClient", return_value=_mock_chroma_instance).start()
-patch("chromadb.Settings", return_value=MagicMock()).start()
+# The real class first, for the vector_store fixture at the end of this file.
+from az_core.vector_store import PgVectorClient as _REAL_PG_CLIENT  # noqa: E402
+patch("az_core.vector_store.PgVectorClient", return_value=_mock_store_instance).start()
 
 from fastapi.testclient import TestClient
 from app.main import app  # triggers all module-level init (DB schema, config seed)
@@ -164,17 +169,9 @@ def _model_list_offline():
 patch("az_core.model_catalog._fetch_list", side_effect=_model_list_offline).start()
 
 
-def pytest_configure(config):
-    # chromadb's own `model_fields` read (chromadb/types.py), deprecated since pydantic
-    # 2.11 and still working in 2.x, printed thousands of lines a run once pydantic
-    # 2.14.2 landed: the only warning the suite printed, so a new one drowned in it.
-    # Quiet for that module alone (anchored); the same warning from anywhere else, the
-    # app included, still prints. It goes when the vector store's upgrade removes the
-    # read. Pinned by test_warning_filters.py.
-    config.addinivalue_line(
-        "filterwarnings",
-        r"ignore::pydantic.warnings.PydanticDeprecatedSince211:chromadb\.types\Z",
-    )
+# (pytest_configure quieted chromadb's own pydantic deprecation warning, the
+# only warning the suite printed, from 2026-11-22 until chromadb left on
+# 2026-12-01 and took the warning with it. Nothing is filtered now.)
 
 
 _ADMIN = {"username": "testadmin", "password": "AdminPass1"}
@@ -256,3 +253,44 @@ def _reset_setup_throttle():
     state_store.clear()
     yield
     state_store.clear()
+
+
+# -- A real vector store, for the tests whose point is what it holds ----------
+# The suite's default store is the stand-in above, which stores nothing. A test
+# about the rows a store actually keeps - metadata that merges, a filter that
+# matches, a row that survives a failed write - asks for this fixture: a real
+# Postgres with pgvector at AZ_TEST_VECTOR_DATABASE_URL (and
+# AZ_TEST_VECTOR_DB_PASSWORD when the URL carries none), its tables emptied
+# before and after. CI starts one from the image docker-compose.yml pins and
+# sets AZ_TEST_REQUIRE_VECTOR_DB=1, so a missing database FAILS there; on a
+# workstation without one these tests skip and say so (packages/az-core/tests/
+# test_vector_store.py's docstring has the one docker command that starts one).
+# It replaces the in-memory chromadb these tests ran against until 2026-12-01.
+
+def _real_store_or_skip():
+    dsn = os.getenv("AZ_TEST_VECTOR_DATABASE_URL", "")
+    if not dsn:
+        if os.getenv("AZ_TEST_REQUIRE_VECTOR_DB") == "1":
+            pytest.fail("AZ_TEST_REQUIRE_VECTOR_DB=1 and no AZ_TEST_VECTOR_DATABASE_URL: "
+                        "the real-store tests must run here, not skip")
+        pytest.skip("no AZ_TEST_VECTOR_DATABASE_URL: this test needs a real Postgres "
+                    "with pgvector")
+    # The real class, not the stand-in conftest patched over the name.
+    return _REAL_PG_CLIENT(dsn, password=os.getenv("AZ_TEST_VECTOR_DB_PASSWORD") or None,
+                           pool_size=4)
+
+
+@pytest.fixture
+def vector_store():
+    store = _real_store_or_skip()
+    store.list_collections()          # the tables exist from here
+
+    def wipe():
+        with store._cursor() as cur:
+            cur.execute("TRUNCATE az_vector_records, az_vector_collections")
+
+    wipe()
+    yield store
+    wipe()
+    store.close()
+

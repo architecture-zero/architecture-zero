@@ -5,14 +5,11 @@ that key's leftovers - and an upload is keyed by its bare file name too.
 Deleting by name alone took any upload that shared its name with a knowledge
 subdir file, on every sync, boot included.
 
-Against a real in-memory chroma, because the point is the metadata filter
-chroma actually applies, which a mock would only echo back. The client wiring
-follows test_real_chroma.py: conftest patches the chromadb namespace, so the
-real Settings comes from chromadb.config.
+Against the real store (conftest's vector_store: Postgres with pgvector;
+in-memory chromadb until 2026-12-01), because the point is the metadata
+filter the store actually applies, which a mock would only echo back.
 """
-import chromadb
 import pytest
-from chromadb.config import Settings as _RealSettings
 
 import app.database as database
 from app import ingest_sync
@@ -21,23 +18,13 @@ EMBEDDING = [1.0, 0.0, 0.0, 0.0]
 
 
 @pytest.fixture
-def general(monkeypatch):
+def general(monkeypatch, vector_store):
     """The general department's collection - real, empty, and the one
     database.py's seams hand out."""
-    client = chromadb.EphemeralClient(
-        settings=_RealSettings(is_persistent=False, anonymized_telemetry=False))
-    # The in-memory System is shared per settings, so a collection left by
-    # another test would still be here: start from a fresh one.
-    try:
-        client.delete_collection(database.GLOBAL_COLLECTION)
-    except Exception:
-        pass
-    col = client.create_collection(name=database.GLOBAL_COLLECTION,
-                                   metadata={"hnsw:space": "cosine"})
-    monkeypatch.setattr(database, "client", client)
+    col = vector_store.create_collection(name=database.GLOBAL_COLLECTION)
+    monkeypatch.setattr(database, "client", vector_store)
     monkeypatch.setattr(database, "_get_collection", lambda department=None: col)
     yield col
-    client.delete_collection(database.GLOBAL_COLLECTION)
 
 
 def test_an_upload_named_like_a_subdir_file_survives_the_sync(monkeypatch, tmp_path, general):

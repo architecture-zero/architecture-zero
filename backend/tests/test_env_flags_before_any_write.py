@@ -112,7 +112,7 @@ def _host_env(tmp_path, values: dict) -> dict:
     host.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in NAMES and k != "PROVIDER"}
     for var in ("DATA_DIR", "BACKUP_STATUS_DIR", "BOOT_HISTORY_DIR", "HELP_SYNC_STATE_DIR",
-                "EVIDENCE_STATUS_DIR", "CHROMA_PATH", "LOG_DIR", "FASTEMBED_CACHE", "KB_DIR"):
+                "EVIDENCE_STATUS_DIR", "LOG_DIR", "FASTEMBED_CACHE", "KB_DIR"):
         env[var] = str(host / var.lower())
     env["DATABASE_URL"] = f"sqlite:///{(host / 'the.db').as_posix()}"
     env["HISTORY_DB_PATH"] = str(host / "history.db")
@@ -179,10 +179,11 @@ def test_the_check_by_itself_exits_0_and_says_nothing(tmp_path, values):
 # turns bytecode back on. It then reports which
 # of the app's modules were imported, and the test reads what was left in
 # the one directory every path setting points into. The vector store is the
-# REAL one on the refused start: its client is opened by an import, and
-# opening it makes its directory and its database file, so a check that ran
-# after that import would be seen here. Only the start that is not refused
-# (the control) gets a stand-in, as conftest stands one in for the client.
+# REAL one on every start: its client (az_core.vector_store) is built by an
+# import and connects on its first call, never at import, so a start opens no
+# connection to it - the control below pins that. (Until 2026-12-01 the
+# embedded chromadb made its directory and database file at import, and the
+# control start ran with a stand-in for it.)
 
 _START = "\n".join((
     "import json, os, sqlite3, sys",
@@ -209,9 +210,6 @@ _START = "\n".join((
     "    except Exception:",
     "        pass",
     "sys.addaudithook(hook)",
-    "if os.environ.get('VECTOR_STORE_STAND_IN'):",
-    "    from unittest.mock import MagicMock",
-    "    sys.modules['chromadb'] = MagicMock(name='chromadb')",
     "said = {'refusal': ''}",
     "try:",
     "    import app.main",
@@ -234,10 +232,8 @@ _START = "\n".join((
 ))
 
 
-def _start(tmp_path, values: dict, stand_in: bool = False, bytecode_to=None):
+def _start(tmp_path, values: dict, bytecode_to=None):
     env = _host_env(tmp_path, values)
-    if stand_in:
-        env["VECTOR_STORE_STAND_IN"] = "yes"
     if bytecode_to is not None:
         env.pop("PYTHONDONTWRITEBYTECODE", None)
         env["PYTHONPYCACHEPREFIX"] = str(bytecode_to)
@@ -278,13 +274,17 @@ def test_a_start_that_is_not_refused_is_seen_writing(tmp_path):
     """CONTROL, and the control OF the test above: the same child with every
     setting recognised starts, imports the app, makes its tables and is seen
     doing it - so 'no event, no file' above is a start that wrote nothing
-    outside the bytecode cache, not an instrument that cannot see a write."""
-    said, _ = _start(tmp_path, {"ENABLE_AUTH": "true", "ENABLE_AUDIT_LOG": "false"},
-                     stand_in=True)
+    outside the bytecode cache, not an instrument that cannot see a write.
+    And it imports the real vector store's client and connects to nothing:
+    the client connects on its first call (2026-12-01), so an import needs no
+    database and a refused start cannot have touched one."""
+    said, _ = _start(tmp_path, {"ENABLE_AUTH": "true", "ENABLE_AUDIT_LOG": "false"})
     assert said["result"] == "STARTED", said
     assert len(said["app_modules"]) > 10
+    assert "app.database" in said["app_modules"]
     assert said["tables"] > 0
     assert "sqlite3.connect" in said["events"]
+    assert "socket.connect" not in said["events"]
     assert _left_behind(tmp_path) != []
 
 
@@ -403,8 +403,7 @@ def test_an_older_refusal_no_longer_quotes_the_value(tmp_path, variable):
     printed: not in the message, not in the traceback's chain."""
     done = subprocess.run(
         [sys.executable, "-c",
-         "import sys\nfrom unittest.mock import MagicMock\n"
-         "sys.modules['chromadb'] = MagicMock(name='chromadb')\nimport app.main\n"],
+         "import app.main\n"],
         capture_output=True, text=True, env=_host_env(tmp_path, {variable: MARKER}),
         cwd=str(BACKEND), timeout=600)
     assert done.returncode != 0, done.stdout

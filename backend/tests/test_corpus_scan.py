@@ -212,7 +212,7 @@ def test_quarantine_exempt_allows_owner_released_content(monkeypatch):
 
 
 class _CaptureCollection:
-    """Minimal chroma collection stand-in that records the upsert payload."""
+    """Minimal store collection stand-in that records the upsert payload."""
 
     name = "test_collection"
 

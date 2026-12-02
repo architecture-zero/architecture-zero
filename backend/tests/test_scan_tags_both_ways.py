@@ -1,8 +1,9 @@
 """The injection and PII tags are written both ways, so a later write of a
 kept chunk can clear a stale one (2026-10-29).
 
-Chunk ids are content-addressed on every diffing writer, and chroma 0.5.23's
-upsert and update MERGE metadata (a key left out survives; None is refused).
+Chunk ids are content-addressed on every diffing writer, and the store's
+upsert and update MERGE metadata (chromadb 0.5.23's rule, which the Postgres
+store keeps) (a key left out survives; None is refused).
 The upload stamped its document-level verdicts on every chunk, /api/ingest
 its PII verdict, and the per-chunk gate its injection verdict - but only ever
 as "true". So version 1 of a document with an attack line (or a PII line) in
@@ -19,7 +20,7 @@ chunk whose own text is hot is "true" whatever the document says, an
 everyday re-sync writes nothing, the PII scan off writes no PII tag, and the
 release still tags every chunk "true".
 
-Run against real in-memory chroma and against the fake store
+Run against the real store (Postgres) and against the fake store
 (test_knowledge_orphan_prune's index fixture), as the restamp family is.
 """
 import hashlib

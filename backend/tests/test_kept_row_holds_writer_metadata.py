@@ -19,7 +19,7 @@ section moves the kept rows' chunk index by a metadata update alone. The
 CONTROL case passes on the code before the change too: a re-upload of an
 unchanged document writes nothing.
 
-Run against real in-memory chroma and against the fake store
+Run against the real store (Postgres) and against the fake store
 (test_knowledge_orphan_prune's index fixture), as the restamp family is.
 """
 import pytest

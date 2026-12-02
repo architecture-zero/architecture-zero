@@ -133,7 +133,7 @@ def _boot(inst: Path) -> subprocess.CompletedProcess:
     env = {**os.environ,
            "DATABASE_URL": f"sqlite:///{data}/history.db",
            "HISTORY_DB_PATH": f"{data}/history.db",
-           "CHROMA_PATH": data, "DATA_DIR": data, "BACKUP_STATUS_DIR": data,
+           "DATA_DIR": data, "BACKUP_STATUS_DIR": data,
            "BOOT_HISTORY_DIR": data, "HELP_SYNC_STATE_DIR": data,
            "EVIDENCE_STATUS_DIR": data, "LOG_DIR": (inst / "logs").as_posix()}
     r = subprocess.run([sys.executable, "-c", "import app.main"], cwd=BACKEND, env=env,
@@ -309,15 +309,19 @@ def test_the_reader_never_raises(tmp_path, monkeypatch, lines):
     assert (tmp_path / FLAG).exists()
 
 
-def test_the_flag_is_read_where_force_rebuild_is_read():
-    """FIX. One data directory for both one-shot levers, so a runbook that
-    names backend/data/ for one names the right place for the other."""
-    from app import chroma_maintenance
-    from app.database import _CHROMA_PATH
+def test_the_flag_is_read_from_the_data_directory_an_archive_unpacks_into():
+    """FIX. The flag is read from the backend's data directory (DATA_DIR,
+    backend/data/ on the host), the folder the runbook's restore unpacks an
+    archive into and writes the flag beside. It was the vector store's folder,
+    the same one, until the store moved to Postgres (2026-12-01); the store's
+    own one-shot lever there, force-rebuild.json, went with the embedded
+    store."""
+    import importlib.util
+    from app.runtime_config import _DATA_DIR
     from az_core.restore_flag import RESTORE_FLAG_FILE, flag_path
     assert RESTORE_FLAG_FILE == FLAG
-    assert os.path.dirname(flag_path()) == os.path.abspath(_CHROMA_PATH)
-    assert chroma_maintenance._FORCE_REBUILD_FILE == "force-rebuild.json"
+    assert os.path.dirname(flag_path()) == os.path.abspath(_DATA_DIR)
+    assert importlib.util.find_spec("app.chroma_maintenance") is None
 
 
 def test_main_reads_the_flag_right_after_the_schema_step():

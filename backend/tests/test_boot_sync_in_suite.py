@@ -1,7 +1,7 @@
 """The suite's TestClient starts no boot sync (2026-10-29).
 
 startup_tasks launches the boot's background sync with asyncio.create_task:
-the SQL-only stages, chroma maintenance, the knowledge and docs syncs with
+the SQL-only stages, the vector store's boot read, the knowledge and docs syncs with
 their orphan prunes, the help pages and system records, then the knowledge
 watcher. Under the session client those ran in executor threads against
 whatever a test had monkeypatched at that moment, so the admin prune

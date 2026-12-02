@@ -130,13 +130,11 @@ def test_the_refusal_names_the_variable_and_never_the_value(monkeypatch):
 # happens: the constant the two routes consult is bound once, when the router
 # module loads. The child gets its own database file and log directory, so it
 # never opens the running suite's. And it opens no vector store: the router's
-# imports do not reach app.database today, but if they ever do, `import
-# chromadb` finds a stand-in there, as conftest stands one in for the client.
+# imports do not reach app.database today, and if they ever do, the store's
+# client connects on its first call, never at import.
 
 _PROBE = "\n".join((
     "import json, sys",
-    "from unittest.mock import MagicMock",
-    "sys.modules['chromadb'] = MagicMock(name='chromadb')",
     "import app.routers.auth as a",
     "print('REQUIRE_MFA=' + json.dumps(a.REQUIRE_MFA))",
 ))
@@ -193,8 +191,6 @@ def test_an_unrecognised_value_stops_the_import(tmp_path, value):
 # of tables the refused boot left behind is the proof.
 _BOOT = "\n".join((
     "import os, sqlite3, sys",
-    "from unittest.mock import MagicMock",
-    "sys.modules['chromadb'] = MagicMock(name='chromadb')",
     "try:",
     "    import app.main",
     "except RuntimeError as refusal:",

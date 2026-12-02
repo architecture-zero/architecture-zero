@@ -138,7 +138,7 @@ class _MintTrackingClient:
         raise ValueError(f"no such collection: {name}")
 
     def get_or_create_collection(self, name, metadata=None):
-        # Faithful to chroma: get_or_create on an EXISTING collection creates
+        # Faithful to the store: get_or_create on an EXISTING collection creates
         # nothing and returns it. Recording every call as a "mint" would
         # conflate asking with creating - the exact confusion this whole fix
         # is about - and would fail the present-department case for a reason

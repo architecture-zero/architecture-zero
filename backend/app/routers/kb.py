@@ -37,6 +37,7 @@ from app.database import (add_document, list_sources, delete_source,
                           get_rows, put_rows_back,
                           department_name_refusal, store_write_lock,
                           _prepare_chunk, _write_chunk)
+from az_core.vector_store import check_records
 from app.db import get_session
 from app.ingest_sync import (KNOWLEDGE_DIR, _sync_knowledge_dir, _sync_docs,
                              _prune_orphan_docs, _prune_orphan_knowledge,
@@ -456,11 +457,36 @@ def _refuse_an_id_a_writer_holds(doc_id: str, department: str | None) -> None:
         raise HTTPException(status_code=409, detail=_HELD_ID_REFUSAL)
 
 
+# What /api/ingest answers for a record the vector store cannot hold
+# (2026-12-01). Fixed words: it echoes nothing the caller sent.
+_UNSTORABLE_RECORD = ("The doc_id, text or metadata cannot be stored: a doc_id is 1 to 512 "
+                      "characters with no NUL, and each metadata value is a string, a whole "
+                      "or finite number, or true or false.")
+
+
+def _refuse_unstorable_record(request: "IngestRequest") -> None:
+    """A 422 for a record the store would refuse, before anything is read,
+    scanned, embedded or written (2026-12-01). The store refuses an id over
+    512 characters or holding a NUL, and a metadata value that is not a
+    string, a finite number or a bool (az_core.vector_store.check_records);
+    the embedded store before it refused the metadata alike. Asked only by
+    the write, that refusal came after the row under the id was dropped (an
+    upsert that replaces deletes first, database._drop_held_rows) and answered
+    500. The text's NUL characters are taken out below, so they are not a
+    reason here."""
+    try:
+        check_records([request.doc_id], [request.metadata or None],
+                      [request.text.replace("\x00", "")])
+    except ValueError:
+        raise HTTPException(status_code=422, detail=_UNSTORABLE_RECORD) from None
+
+
 @router.post("/api/ingest")
 def ingest(request: IngestRequest, current_user: dict = Depends(require_permission("manage_kb"))):
     from app.corpus_scan import QuarantinedContent
     _check_department_write(current_user, request.department or "general")
     _refuse_unstorable_department(request.department)
+    _refuse_unstorable_record(request)
     # An id a system writer holds is refused at the door (2026-10-29). The
     # knowledge file sync and the system records write content-addressed ids
     # (md5 of department, source and chunk text) and skipped an id already
@@ -514,7 +540,11 @@ def ingest(request: IngestRequest, current_user: dict = Depends(require_permissi
     # before the lock is taken. tests/test_ingest_ownership_race.py runs a
     # real writer into each window.
     _refuse_an_id_a_writer_holds(request.doc_id, request.department)
-    text = request.text
+    # Without NUL characters (2026-12-01): the vector store is Postgres, whose
+    # text cannot hold one, and the chunkers take them out of every file
+    # (chunking._without_nul). The caller chose the id, so nothing is hashed
+    # from this text and taking them out here moves no id.
+    text = request.text.replace("\x00", "")
     meta = dict(request.metadata)
     # `auto_generated` is not a caller's to claim. It is what marks content as a
     # LIVE SYSTEM RECORD in the label the model reads, and what lifts a chunk to
@@ -867,7 +897,7 @@ def _ingest_upload(name: str, ext: str, data: bytes, department: str,
     # are deleted, last.
     #
     # This replaces a delete_source() that ran BEFORE the embed loop. Any
-    # failure after that delete - an embed timeout, a Chroma upsert error, the
+    # failure after that delete - an embed timeout, a store upsert error, the
     # process dying - turned "update this document" into "delete this
     # document", and the try only caught QuarantinedContent, so ordinary
     # infrastructure failures escaped with the old copy already gone. There is

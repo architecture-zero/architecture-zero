@@ -10,23 +10,16 @@ import time
 from datetime import date, datetime, timezone
 
 import requests
-import chromadb
 
 from app.rag_config import (
     EMBED_MODEL, VECTOR_WEIGHT, BM25_WEIGHT, BM25_K1, BM25_B, BM25_FETCH,
-    RECENCY_HALF_LIFE_DAYS, RECENCY_FLOOR,
-    HNSW_SYNC_THRESHOLD, HNSW_BATCH_SIZE, RERANK_FETCH,
+    RECENCY_HALF_LIFE_DAYS, RECENCY_FLOOR, RERANK_FETCH,
     derive_trust, department_key,
 )
 from az_core.env_num import env_int
+from az_core.vector_store import PgVectorClient, check_records
 
 log = logging.getLogger("database")
-
-# chromadb 0.5.x fires a posthog telemetry attempt on EVERY collection op
-# despite anonymized_telemetry=False, and each one logs an ERROR (capture()
-# signature mismatch) - hundreds of junk lines/hour that bury real signals
-# during incident forensics. Nothing is sent either way; silence the logger.
-logging.getLogger("chromadb.telemetry").setLevel(logging.CRITICAL)
 
 # Embeddings always use a stable local endpoint - decoupled from chat
 # inference. EMBED_BASE defaults to the host's local Ollama so RAG works even
@@ -36,10 +29,21 @@ logging.getLogger("chromadb.telemetry").setLevel(logging.CRITICAL)
 # read - removed 2026-10-30.
 EMBED_BASE  = os.getenv("EMBED_BASE", "http://host.docker.internal:11434")
 
-_CHROMA_PATH = os.getenv("CHROMA_PATH", os.path.join(os.path.dirname(__file__), "..", "data"))
-client = chromadb.PersistentClient(
-    path=os.path.abspath(_CHROMA_PATH),
-    settings=chromadb.Settings(anonymized_telemetry=False),
+# THE VECTOR STORE (2026-12-01): Postgres with pgvector, through az_core's
+# vector_store, in place of the chromadb 0.5.23 this module embedded until that
+# day. The client keeps chromadb's collection shape (az_core/vector_store.py
+# says exactly what it keeps), so the calls below read as they did. Nothing
+# connects here: the first call does, so importing this module needs no
+# database. VECTOR_DATABASE_URL names the database and the role (the compose
+# file's vectordb service by default); the password travels apart, in
+# VECTOR_DB_PASSWORD, so the URL can sit in plain config and a log line, and
+# neither is ever logged here. docker-compose.yml and .env.example have both.
+VECTOR_DATABASE_URL = os.getenv("VECTOR_DATABASE_URL", "postgresql://az_app@vectordb:5432/az_vectors")
+client = PgVectorClient(
+    VECTOR_DATABASE_URL,
+    password=os.getenv("VECTOR_DB_PASSWORD") or None,
+    pool_size=env_int("VECTOR_DB_POOL_SIZE", "8"),
+    application_name="az-backend",
 )
 
 # The store write lock (2026-11-24): store_write_lock below says what it is.
@@ -57,11 +61,14 @@ def store_write_lock():
     (_write_chunk), the same pair for each add_documents_batch slice,
     restamp_reused_chunks' whole writes and its metadata updates with the
     re-read each update takes first, restore_chunk_metadata with the read of
-    the text it restores onto, and put_rows_back
-    - and chroma_maintenance's second read of a collection it acts on,
-    through the rebuild that re-adds every row or the delete of its dead ids
-    (2026-11-30; the first read takes no lock); and POST /api/ingest's read
-    of who holds its id together with the write that follows it.
+    the text it restores onto, and put_rows_back; and POST /api/ingest's read
+    of who holds its id together with the write that follows it. (Until
+    2026-12-01 the boot's index maintenance took it too, around a rebuild of
+    a sick collection; the store it repaired is gone, and the pass with it.)
+
+    Still needed on Postgres: each store call is one transaction there, but
+    the races below are between a READ and a later WRITE, two calls, which no
+    single transaction covers.
 
     Why: /api/ingest refuses an id a system writer holds (from_file or
     auto_generated "true" - the knowledge file sync, the system records), and
@@ -84,8 +91,7 @@ def store_write_lock():
     for the read and the write that must be one step, so writers do not
     queue behind one another's calls to the embedding service (the route's
     held its embed for one 2026-11-24 commit; a slow embed held every writer
-    with it). The longest hold is a collection rebuild at boot, which reads
-    the collection again and re-adds every row (no embed).
+    with it).
 
     Taken last: nothing that holds it takes a source lock or the upload lock,
     so the lock order written beside ingest_sync._source_lock stands.
@@ -103,38 +109,16 @@ def store_write_lock():
     Dockerfile's CMD passes no --workers), so a thread lock covers every
     writer in it: the routes, the startup syncs, the knowledge watcher, the
     queued-ingest worker. A maintenance script run as its own process
-    (scripts/injection_probe.py beside a live server) is outside it."""
+    (scripts/injection_probe.py beside a live server) is outside it; its
+    writes are still whole rows in one transaction each, which every process
+    sees at once.
+
+    (The handle re-fetch that writers made under this lock from 2026-11-30,
+    _current, went with the boot rebuild on 2026-12-01: nothing in the app
+    drops and re-makes a collection any more, so a handle cannot outlive its
+    collection between a writer's embed and its write.)"""
     with _STORE_WRITE_LOCK:
         yield
-
-
-# The id each collection's boot rebuild gave it, by name (2026-11-30). Written
-# by note_rebuilt under the store write lock, read by _current under it.
-_REBUILT_IDS: dict[str, str] = {}
-
-
-def note_rebuilt(name: str, col) -> None:
-    """Record the handle chroma_maintenance's rebuild left for `name`. Call it
-    under the store write lock, before the lock is let go."""
-    _REBUILT_IDS[name] = str(col.id)
-
-
-def _current(col):
-    """`col`, or the rebuilt collection's handle when `col` is older than a
-    rebuild (2026-11-30).
-
-    A handle names its collection by id. The boot rebuild drops a collection
-    and makes it again under the store write lock, and the new one has a new
-    id. A writer fetches its handle, embeds outside the lock, then takes the
-    lock to write; when a rebuild ran between the two, the write went to an id
-    that no longer exists and the store refused it (InvalidCollectionException,
-    the caller saw an error; filed with the 11-24 ingest race). Every writer
-    calls this first thing under the lock. It is a dict read unless a rebuild
-    ran in this process."""
-    rebuilt = _REBUILT_IDS.get(getattr(col, "name", None))
-    if rebuilt is None or str(getattr(col, "id", "")) == rebuilt:
-        return col
-    return client.get_collection(name=col.name)
 
 
 GLOBAL_COLLECTION = "knowledge_base"
@@ -169,81 +153,32 @@ def _is_corpus_collection(name: str) -> bool:
         GLOBAL_COLLECTION, HELP_COLLECTION, LEGACY_GENERAL_COLLECTION)
 
 
-def collection_metadata() -> dict:
-    """The ONE metadata dict every collection is created with. The hnsw
-    persistence params are only honored at creation time in chroma 0.5.x -
-    an existing collection must be rebuilt (export -> drop -> re-add) to
-    adopt them (see rag_config for the why). Returns a fresh dict each call:
-    chroma may hold a reference."""
-    return {
-        "hnsw:space": "cosine",
-        "hnsw:batch_size": HNSW_BATCH_SIZE,
-        "hnsw:sync_threshold": HNSW_SYNC_THRESHOLD,
-    }
+def vector_store_report() -> dict:
+    """What the boot logs about the vector store (2026-12-01): every
+    collection with its row count and vector width, from one read, which
+    also makes the store's tables when they are missing.
+
+    It took the place of the boot's index maintenance (chroma_maintenance.py,
+    2026-08 to 2026-12-01), which existed for the embedded store's failures
+    alone: a record whose metadata outlived its vector after an unclean stop,
+    debris a deleted collection left in its sqlite file and on disk, index
+    parameters fixed at creation, a write-sick index only a rebuild cured,
+    and cached segments a rebuild left behind. On Postgres a record's text,
+    metadata and vector are one row written in one transaction, a deleted
+    collection takes its rows with it (ON DELETE CASCADE), and there is no
+    index to rebuild, so none of those can arise. What is left to say at boot
+    is that the store answers and what it holds - said every boot, the clean
+    ones included, so a silent boot means the step did not run."""
+    return client.summary()
 
 
-def flush_vector_segments() -> dict:
-    """Force-persist every loaded HNSW vector segment to disk.
-
-    chroma 0.5.23 has NO flush-on-close: PersistentLocalHnswSegment.stop()
-    only closes file handles, so the sync_threshold persist inside
-    _apply_batch is the only one that ever runs. Called from the FastAPI
-    shutdown hook so a graceful stop (SIGTERM -> uvicorn drain, inside
-    compose's stop_grace_period) writes the un-flushed tail instead of losing
-    it.
-
-    ORDER MATTERS: records below batch_size sit in the in-memory brute-force
-    buffer, NOT in the hnsw index - persisting directly from there would
-    record a max_seq_id covering vectors the saved index does not contain,
-    turning a graceful stop into the exact loss this exists to prevent. So
-    this mirrors the write path's own batch boundary verbatim (apply batch ->
-    fresh Batch -> clear brute force -> persist). Private chroma internals by
-    necessity - chromadb is PINNED at 0.5.23 in requirements.txt, and tests
-    should pin every attribute used here - and every step degrades to the
-    pre-fix behavior instead of breaking shutdown."""
-    out = {"flushed": 0, "clean": 0, "errors": 0}
-    try:
-        instances = list(client._server._manager._instances.values())
-    except Exception as e:
-        log.warning("flush_vector_segments: cannot reach segment manager: %s", f"{type(e).__name__}: {e}"[:300])
-        out["errors"] += 1
-        return out
-    for seg in instances:
-        try:
-            pending = getattr(seg, "_num_log_records_since_last_persist", None)
-            if pending is None:
-                continue  # metadata segment (or a future non-hnsw impl) - nothing to flush
-            if not pending:
-                out["clean"] += 1
-                continue
-            from chromadb.segment.impl.vector.batch import Batch
-            from chromadb.utils.read_write_lock import WriteRWLock
-            with WriteRWLock(seg._lock):
-                batch = getattr(seg, "_curr_batch", None)
-                if batch is not None and len(batch) > 0:
-                    seg._apply_batch(batch)
-                    seg._curr_batch = Batch()
-                    bf = getattr(seg, "_brute_force_index", None)
-                    if bf is not None:
-                        bf.clear()
-                if (seg._num_log_records_since_last_persist > 0
-                        and getattr(seg, "_index", None) is not None):
-                    seg._persist()
-            out["flushed"] += 1
-        except Exception as e:
-            out["errors"] += 1
-            log.warning("flush_vector_segments: segment flush failed: %s", f"{type(e).__name__}: {e}"[:300])
-    return out
-
-
-def _get_collection(department: str | None = None) -> chromadb.Collection:
-    """Return the ChromaDB collection for the given department.
+def _get_collection(department: str | None = None):
+    """Return the store's collection for the given department.
 
     None and every spelling of "general" -> global knowledge_base collection.
     Any other value  -> kb_<department> collection (created on first use).
     """
-    return client.get_or_create_collection(
-        name=_collection_name(department), metadata=collection_metadata())
+    return client.get_or_create_collection(name=_collection_name(department))
 
 
 def _collection_name(department: str | None = None) -> str:
@@ -266,7 +201,10 @@ def _collection_name(department: str | None = None) -> str:
 
 
 # The vector store's own rule for a collection name: 3 to 63 characters,
-# starting and ending with a letter or digit (chromadb's check_index_name).
+# starting and ending with a letter or digit (az_core.vector_store's
+# check_collection_name, which keeps chromadb's check_index_name on purpose
+# when the store moved to Postgres, 2026-12-01, so no department name changed
+# meaning with it).
 _COLLECTION_NAME_MAX = 63
 
 
@@ -317,7 +255,7 @@ def _existing_collection(department: str | None = None):
     create one is strictly better than creating it to find nothing inside.
     """
     name = _collection_name(department)
-    # DELIBERATELY NOT wrapped in try/except. "chroma cannot answer" is not
+    # DELIBERATELY NOT wrapped in try/except. "the store cannot answer" is not
     # "this department does not exist", and collapsing the two would fail
     # OPEN on the delete path: DELETE /api/ingest/source would report success
     # and unlink the on-disk source while every chunk stayed indexed and
@@ -385,11 +323,11 @@ def probe_retrieval_lane(rag_only: bool, corpus_expected: bool = False) -> dict:
     through _knn, at the k query_similar asks for when the chat lane retrieves
     (RERANK_FETCH candidates). The probe used to search the first populated
     collection only, at k=1, so a derived instance read ready for hours while
-    its main collection refused the k every question asked (hnswlib, near the
-    index's size) - the probe never asked it that - and a sick collection
-    that is not first in the list was never searched at all. The probe now
-    proves what a question runs, and a collection that fails names itself in
-    the log.
+    its main collection refused the k every question asked (the embedded
+    index of the time, near its size) - the probe never asked it that - and a
+    sick collection that is not first in the list was never searched at all.
+    The probe now proves what a question runs, and a collection that fails
+    names itself in the log.
 
     Returns {"state": "ok"}, {"state": "not_required"} when this instance
     serves no retrieval (no operator documents, RAG_ONLY_MODE off - product
@@ -405,10 +343,11 @@ def probe_retrieval_lane(rag_only: bool, corpus_expected: bool = False) -> dict:
     wiped) read "not_required" and readiness stayed green, the gap again.
     The search asks for distances only, so no corpus text is pulled.
 
-    READ-ONLY on the vector store, by rule: a write-sick HNSW index crashes
-    the process on a write while every read stays green, so a write probe
-    would be the outage it was meant to report. Called from the self-check
-    timer, never from a request (az_core/self_check.py)."""
+    READ-ONLY on the vector store, by rule: a probe that wrote would change
+    what it measures, and with the embedded store of 2026-10 a write to a
+    sick index crashed the process while every read stayed green, so a write
+    probe would have been the outage it was meant to report. Called from the
+    self-check timer, never from a request (az_core/self_check.py)."""
     global _lane_failed_last
     try:
         searched = []
@@ -592,10 +531,11 @@ def _lexical_top_ids(query: str, col, limit: int, exclude: set[str]) -> list[str
 
 
 def _cosine_distance(a, b) -> float:
-    """Chroma-convention cosine distance (1 - cosine similarity) between a
-    query embedding and a stored one, so BM25-rescued chunks get a REAL
-    vector score for fusion and the rag threshold - not a fabricated floor.
-    Neutral 1.0 on a zero vector (e.g. a mocked test embedder)."""
+    """The store's cosine distance (1 - cosine similarity, the distance a
+    query returns) between a query embedding and a stored one, so
+    BM25-rescued chunks get a REAL vector score for fusion and the rag
+    threshold - not a fabricated floor. Neutral 1.0 on a zero vector (e.g. a
+    mocked test embedder), as the store answers one."""
     dot = na = nb = 0.0
     for x, y in zip(a, b):
         dot += x * y
@@ -635,15 +575,13 @@ def _hybrid_rank(docs: list, distances: list, metadatas: list, query: str, n_res
     (`collection`), the field the hosted-rerank tier rule reads
     (rerank._score_hosted). Left out, or not one name per doc, nothing is
     stamped: a candidate with no stamp is never public to that rule."""
-    # A GHOST is an id the index returned and the store no longer holds: no
-    # text, no metadata. A serving process answers with ghosts after a SECOND
-    # process deleted pieces under it (a re-seed or a re-ingest run beside the
-    # server) and until it restarts - reproduced 2026-09-28 on a throwaway
-    # store. The tokenizer reads a missing text as empty, but the result built
-    # below read the missing metadata and raised: a failed search for every
-    # question near a ghost. Dropped here (2026-10-02), so the window costs a
-    # thinner answer and not an error; a live piece whose metadata is missing
-    # reads as having none.
+    # A GHOST is a result with no text: with the embedded store of 2026-09 an
+    # id its index returned after a SECOND process deleted the piece under it
+    # (reproduced 2026-09-28), which raised here and failed every search near
+    # it. The Postgres store (2026-12-01) returns a row's text, metadata and
+    # distance from the same row, so that route is closed; the drop stays for
+    # a row stored with no text, which costs a thinner answer and not an
+    # error. A live piece whose metadata is missing reads as having none.
     cols = list(collections) if collections is not None else []
     if len(cols) != len(docs):
         cols = [None] * len(docs)
@@ -651,8 +589,7 @@ def _hybrid_rank(docs: list, distances: list, metadatas: list, query: str, n_res
     live = [(d, dist, m if isinstance(m, dict) else {}, col)
             for d, dist, m, col in rows if isinstance(d, str) and d]
     if len(live) != len(rows):
-        log.warning("retrieval dropped %d result(s) with no document - the index "
-                    "holds ids the store does not; restart to reload it",
+        log.warning("retrieval dropped %d result(s) with no document",
                     len(rows) - len(live))
     docs = [x[0] for x in live]
     distances = [x[1] for x in live]
@@ -730,7 +667,8 @@ def _gate_chunk(doc_id: str, text: str, metadata: dict, department: str | None,
                           quarantined=False, mode=corpus_scan.INJECTION_SCAN_MODE)
         elif not already_tagged:
             # Written both ways (2026-10-29). Chunk ids are content-addressed
-            # and chroma's upsert and update MERGE metadata, so while the gate
+            # and the store's upsert and update MERGE metadata (chromadb's
+            # rule, kept by az_core.vector_store), so while the gate
             # only ever ADDED "true", a chunk a later write kept carried an
             # earlier write's tag for good - the attack line gone from the
             # document, the kept chunks still labeled flagged in the context
@@ -781,8 +719,12 @@ def _write_chunk(col, doc_id: str, text: str, meta: dict, embedding: list[float]
     """add_document's second half: the write of a chunk _prepare_chunk
     gated and embedded, and only the write, under the store write lock
     (2026-11-24; store_write_lock says why)."""
+    # The store's refusals asked BEFORE the stored row is dropped (2026-12-01):
+    # a write the store would refuse (an id too long, a metadata value that is
+    # not a scalar, text with a NUL - a caller's /api/ingest can send each)
+    # must leave the row it was replacing where it is, not delete it and fail.
+    check_records([doc_id], [meta], [text])
     with store_write_lock():
-        col = _current(col)
         _drop_held_rows(col, [doc_id])
         col.upsert(
             ids=[doc_id],
@@ -809,7 +751,7 @@ def _drop_held_rows(col, ids: list[str]) -> None:
     deletes nothing. The cost is one ids-only read per call (per slice in the
     batch): the writers pass only the ids their diff found new, so an
     unchanged re-sync never reaches it, and the delete runs only for an id a
-    row holds (a delete of an absent id would log a warning per id)."""
+    row holds."""
     held = col.get(ids=ids, include=[])["ids"]
     if held:
         col.delete(ids=list(held))
@@ -887,8 +829,8 @@ def add_documents_batch(entries: list[tuple[str, str, dict]],
         embeddings = _embed_batch(texts[sl])
         # Each slice embeds first, then takes the store write lock for its
         # write alone (2026-11-24; store_write_lock says why).
+        check_records(ids[sl], metas[sl], texts[sl])   # before the drop (_write_chunk)
         with store_write_lock():
-            col = _current(col)
             _drop_held_rows(col, ids[sl])   # a write replaces, never merges (2026-10-29)
             col.upsert(ids=ids[sl], embeddings=embeddings,
                        documents=texts[sl], metadatas=metas[sl])
@@ -962,7 +904,7 @@ def _scan_tags_differ(stored: dict, metadata: dict | None, text: str) -> bool:
 
 def _rows_by_id(got: dict) -> dict[str, tuple[str | None, dict, object]]:
     """A get's rows as id -> (text, metadata, vector). The vector is None when
-    the get did not include it; chroma answers a 2-D numpy array, so it is
+    the get did not include it; the store answers a 2-D numpy array, so it is
     tested against None and never for truth."""
     vectors = got.get("embeddings")
     if vectors is None:
@@ -1011,9 +953,8 @@ def restamp_reused_chunks(entries: list[tuple[str, str, dict]],
         pii_flagged with the PII scan off - stayed under the writer's stamp.
     The writer's metadata is written as it is, so a row of a writer with no
     from_file holds none (it read "false" before; every reader compares
-    == "true"). Reads and writes go in EMBED_BATCH_SIZE slices: the pinned
-    chroma refuses one call over its max batch size. Returns the count
-    written.
+    == "true"). Reads and writes go in EMBED_BATCH_SIZE slices, so each of
+    the store's calls stays a bounded size. Returns the count written.
 
     The read takes each kept row's text, metadata and vector in the SAME get
     per slice: the vector, for a row written whole, is the added cost
@@ -1119,7 +1060,6 @@ def restamp_reused_chunks(entries: list[tuple[str, str, dict]],
     for start in range(0, len(ids), EMBED_BATCH_SIZE):
         sl = slice(start, start + EMBED_BATCH_SIZE)
         with store_write_lock():
-            col = _current(col)
             got = col.get(ids=ids[sl], include=["documents", "metadatas"])
             now = {i: (d, m or {}) for i, d, m in zip(
                 got.get("ids") or [], got.get("documents") or [], got.get("metadatas") or [])}
@@ -1159,8 +1099,9 @@ def _replace_rows(col, rows: list[tuple[str, str, dict, list]]) -> None:
     """Write each (id, text, metadata, vector) WHOLE - deleted, then added -
     under the store write lock (2026-11-24): the store's update and upsert
     MERGE metadata, so only a delete removes a key a row should not keep."""
+    check_records([w[0] for w in rows], [w[2] for w in rows],
+                  [w[1] for w in rows])   # before the delete (_write_chunk)
     with store_write_lock():
-        col = _current(col)
         col.delete(ids=[w[0] for w in rows])
         col.upsert(ids=[w[0] for w in rows], embeddings=[w[3] for w in rows],
                    documents=[w[1] for w in rows], metadatas=[w[2] for w in rows])
@@ -1187,7 +1128,7 @@ def restore_chunk_metadata(snapshot: dict[str, dict], department: str | None = N
                            first_read: dict | None = None) -> int:
     """Write a chunk_metadata snapshot back: every key each row held returns
     to its value - the from_file stamp and the trust tier among them. A key
-    written since that the row did not hold stays (chroma's update MERGES
+    written since that the row did not hold stays (the store's update MERGES
     metadata and its API refuses None, so a key cannot be removed). No
     re-embed. Returns the count written.
 
@@ -1216,7 +1157,6 @@ def restore_chunk_metadata(snapshot: dict[str, dict], department: str | None = N
         # like every writer (2026-11-24) - and reads the text it restores
         # them onto inside the same hold.
         with store_write_lock():
-            col = _current(col)
             same, again = list(sl), []
             if first_read is not None:
                 got = col.get(ids=sl, include=["documents"])
@@ -1279,7 +1219,8 @@ def put_rows_back(rows: dict[str, tuple[str | None, dict, object]],
     the upsert) still carries it; for those rows alone a delete and a second
     write follow. Between that delete and that write such a row is absent,
     and a write that fails there loses it: a key can leave a row only by the
-    row's delete, and the store's writes are not transactional. The earlier
+    row's delete, and the store's calls are one transaction each, never two
+    together. The earlier
     text is already back by then.
     When the store refuses the first upsert, a row holding other text than
     the one being put back (the release's) is deleted before the error goes
@@ -1302,7 +1243,6 @@ def put_rows_back(rows: dict[str, tuple[str | None, dict, object]],
         # every writer (2026-11-24): from its read of what is held through its
         # last write of the slice, any embed above already made.
         with store_write_lock():
-            col = _current(col)
             held = col.get(ids=sl, include=["metadatas", "documents"])
             wider = [doc_id for doc_id, meta in zip(held["ids"], held["metadatas"])
                      if set(meta or {}) - set(rows[doc_id][1])]
@@ -1360,22 +1300,14 @@ def _knn(col, embedding: list[float], k: int, include: list[str], caller: str) -
     """One collection's vector search at k - query_similar and the lane probe
     both search through here, so the probe proves the search a question runs.
 
-    hnswlib refuses a knn query whose k approaches the index's element count
-    ("Cannot return the results in a contigious 2D array" - typo verbatim): a
-    small HNSW graph is not guaranteed traversable to every node. k halves and
-    the search runs again until it is accepted, rather than losing the
-    collection's whole vector leg (and in query_similar its BM25 leg) - a
-    silent per-collection loss that reads as "no knowledge found". Any other
-    failure, or a refusal at k=1, raises."""
-    while True:
-        try:
-            return col.query(query_embeddings=[embedding], n_results=k, include=include)
-        except Exception as e:
-            if k <= 1 or "contigious 2D array" not in str(e):
-                raise
-            log.warning("%s: %s knn refused k=%d (%s), retrying k=%d",
-                        caller, getattr(col, "name", "?"), k, f"{type(e).__name__}: {e}"[:300], k // 2)
-            k //= 2
+    Exact (2026-12-01): the store compares every row of the collection and
+    returns the k nearest, so a k up to the collection's size is always
+    answered whole. Until that day this halved k and searched again whenever
+    the embedded index refused a k near its own size (hnswlib's "contigious
+    2D array" refusal), a workaround for an approximate graph that is gone.
+    Any failure raises. `caller` named the search in that retry's log line;
+    the two call sites still pass it, and nothing reads it now."""
+    return col.query(query_embeddings=[embedding], n_results=k, include=include)
 
 
 def query_similar(query: str, n_results: int = 5,
@@ -1433,9 +1365,7 @@ def query_similar(query: str, n_results: int = 5,
             count = col.count()
             if count == 0:
                 continue
-            # The search halves k on hnswlib's refusal of a k near the
-            # index's size (_knn); any other failure lands in the except
-            # below.
+            # A failure of the search lands in the except below.
             results = _knn(col, embedding, min(fetch_k, count),
                            ["documents", "distances", "metadatas"], "query_similar")
             vector_ids = results["ids"][0] if results.get("ids") else []
@@ -1450,7 +1380,7 @@ def query_similar(query: str, n_results: int = 5,
             all_cols.extend([getattr(col, "name", None)] * len(_docs))
         except Exception as e:
             # Don't hide infrastructure failures behind an empty result - a
-            # down/corrupt Chroma otherwise reads as "no knowledge found" in
+            # down store otherwise reads as "no knowledge found" in
             # chat.
             #
             # Logging and continuing alone IS hiding it: the caller receives
@@ -1532,7 +1462,7 @@ def list_sources(department: str | None = None) -> list[dict]:
     for col_name in all_collections:
         dept_label = "general" if col_name == GLOBAL_COLLECTION else col_name[3:]
         try:
-            col = client.get_or_create_collection(name=col_name, metadata=collection_metadata())
+            col = client.get_or_create_collection(name=col_name)
             results = col.get(include=["metadatas"])
             for meta in results["metadatas"]:
                 source = meta.get("source", "unknown")
@@ -1790,7 +1720,7 @@ def list_injection_flagged_sources() -> list[dict]:
     for col_name in all_collection_names:
         dept_label = "general" if col_name == GLOBAL_COLLECTION else col_name[3:]
         try:
-            col = client.get_or_create_collection(name=col_name, metadata=collection_metadata())
+            col = client.get_or_create_collection(name=col_name)
             results = col.get(include=["metadatas"])
             for meta in results["metadatas"]:
                 if meta.get("injection_flagged") == "true":
@@ -1817,7 +1747,7 @@ def list_pii_sources() -> list[dict]:
     for col_name in all_collection_names:
         dept_label = "general" if col_name == GLOBAL_COLLECTION else col_name[3:]
         try:
-            col = client.get_or_create_collection(name=col_name, metadata=collection_metadata())
+            col = client.get_or_create_collection(name=col_name)
             results = col.get(include=["metadatas"])
             for meta in results["metadatas"]:
                 if meta.get("pii_flagged") == "true":

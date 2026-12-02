@@ -367,7 +367,7 @@ def test_the_owner_view_of_a_check_that_cannot_run(monkeypatch):
 def test_the_first_startup_hook_stamps_the_boot(store):
     """The def is not the guard, the call is: record_boot runs from a startup
     hook, and from the FIRST one, so a boot that dies later - in the background
-    task that runs chroma maintenance - was still counted."""
+    task that runs the vector store's boot read - was still counted."""
     import asyncio
     from app import main
     assert main.STARTUP_HOOKS[0] is main._record_boot_on_startup

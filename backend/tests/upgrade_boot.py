@@ -23,11 +23,11 @@ _col.query.return_value = {"documents": [[]], "metadatas": [[]], "distances": [[
 _col.get.return_value = {"ids": [], "metadatas": []}
 _col.upsert.return_value = None
 _col.delete.return_value = None
-_chroma = MagicMock()
-_chroma.get_or_create_collection.return_value = _col
-_chroma.list_collections.return_value = []
-patch("chromadb.PersistentClient", return_value=_chroma).start()
-patch("chromadb.Settings", return_value=MagicMock()).start()
+_store = MagicMock()
+_store.get_or_create_collection.return_value = _col
+_store.list_collections.return_value = []
+_store.summary.return_value = {}
+patch("az_core.vector_store.PgVectorClient", return_value=_store).start()
 
 from app.main import app  # noqa: E402 - THE BOOT: everything under test runs on this line
 

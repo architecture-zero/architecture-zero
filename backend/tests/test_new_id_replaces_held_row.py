@@ -19,7 +19,7 @@ a key the earlier send set and this one does not is gone. The CONTROL cases
 pass on the code before the change too: a write of new ids with no prior row
 issues no delete, and an unchanged re-sync writes nothing.
 
-Run against real in-memory chroma and against the fake store
+Run against the real store (Postgres) and against the fake store
 (test_knowledge_orphan_prune's index fixture), as the restamp family is.
 """
 import hashlib

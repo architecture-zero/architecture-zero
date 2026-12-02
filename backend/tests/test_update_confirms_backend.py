@@ -23,7 +23,7 @@ restarts it unless stopped - the two facts the new paragraph rests on.
 from pathlib import Path
 
 import pytest
-import yaml  # PyYAML: installed with uvicorn[standard] and chromadb (requirements.txt)
+import yaml  # PyYAML: installed with uvicorn[standard] (requirements.txt)
 
 REPO = Path(__file__).resolve().parents[2]
 RUNBOOK = REPO / "docs" / "runbook.md"

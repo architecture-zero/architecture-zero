@@ -1,7 +1,7 @@
 """A failed write must never be worse than no write at all.
 
 Three paths used to delete the known-good copy BEFORE the replacement was
-indexed, so any failure in between - an embed timeout, a Chroma upsert error,
+indexed, so any failure in between - an embed timeout, a store upsert error,
 the process dying - turned "update this document" into "delete this document".
 The upload path caught only QuarantinedContent, so ordinary infrastructure
 failures escaped with the old copy already gone.
@@ -15,16 +15,13 @@ from unittest.mock import patch
 
 import pytest
 
-import chromadb
-from chromadb.config import Settings as _RealSettings
-
 import app.database as database
 
 DIM = 8
 
 
 def _toy_embed(text: str) -> list[float]:
-    """Deterministic, dimension-consistent. Same approach as test_real_chroma."""
+    """Deterministic, dimension-consistent. Same approach as test_real_vector_store."""
     vec = [0.0] * DIM
     for tok in re.findall(r"\w+", (text or "").lower()):
         vec[sum(ord(c) for c in tok) % DIM] += 1.0
@@ -34,20 +31,15 @@ def _toy_embed(text: str) -> list[float]:
 
 
 @pytest.fixture
-def real_collection(monkeypatch):
-    """A REAL chroma collection, because the conftest mock stores nothing.
+def real_collection(monkeypatch, vector_store):
+    """A REAL store collection (conftest's vector_store: Postgres with
+    pgvector), because the conftest stand-in stores nothing.
 
     These tests assert what survives a failure, so they need a store that
     actually holds rows between calls - against the mock, "the old version is
     still there" and "everything was deleted" look identical.
     """
-    cl = chromadb.EphemeralClient(
-        settings=_RealSettings(is_persistent=False, anonymized_telemetry=False))
-    try:
-        cl.delete_collection("knowledge_base")
-    except Exception:
-        pass
-    col = cl.create_collection(name="knowledge_base", metadata={"hnsw:space": "cosine"})
+    col = vector_store.create_collection(name="knowledge_base")
     database._LEX_INDEX.clear()
     monkeypatch.setattr(database, "_get_collection", lambda department=None: col)
     # Both seams: get_source_ids reads through _existing_collection, which

@@ -14,8 +14,8 @@ the name's whole count, in the dry run as in the real one. The CONTROL passes
 on the code before the change too: a docs file removed from disk has its rows
 pruned and reported as before.
 
-The store is test_knowledge_orphan_prune's index fixture, real in-memory
-chroma and the fake, through test_knowledge_sync_reads_through_extractor's
+The store is test_knowledge_orphan_prune's index fixture, the real store
+(Postgres) and the fake, through test_knowledge_sync_reads_through_extractor's
 tree fixture.
 """
 import app.database as database

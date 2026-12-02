@@ -8,14 +8,14 @@ left it behind: its only two callers are the /api/admin/model-config pair, and
 moving it with the settings routes would have left them raising NameError at
 request time with nothing covering them.
 
-Four imports stay FUNCTION-LOCAL inside their handlers and are NOT hoisted -
-usage_metrics, list_sources, _provider_for_model, sqlite3. list_sources in
+Six imports stay FUNCTION-LOCAL inside their handlers and are NOT hoisted -
+usage_metrics, list_sources, _provider_for_model, sqlite3, and the vector
+store's client and tempfile (run_backup: this module imports no store). list_sources in
 particular is module-level in app/routers/kb.py, so hoisting it here would add a
 second module-level binding of a name only one handler in this file reads - and
 that handler rebinds it locally anyway.
 """
 import os
-import sys
 import json
 import shutil
 import datetime as _dt
@@ -441,6 +441,8 @@ def admin_get_models(current_user: dict = Depends(require_permission("manage_sys
 
 _BACKUP_DIR           = os.path.join(_DATA_DIR, "backups")
 _BACKUP_RETENTION_DAYS = env_int("BACKUP_RETENTION_DAYS", "30")
+# The vector store's dump, at the top of each archive (run_backup says why).
+VECTOR_DUMP_FILE      = "vector-store.sql"
 
 
 @router.get("/api/admin/backup/status")
@@ -458,41 +460,53 @@ def run_backup(current_user: dict = Depends(require_owner)):
     archive_name = f"az_backup_{timestamp}"
     os.makedirs(_BACKUP_DIR, exist_ok=True)
 
-    stage_dir = os.path.join(_BACKUP_DIR, f"_stage_{timestamp}")
-    os.makedirs(stage_dir, exist_ok=True)
+    # A folder of this run's own (2026-12-01): two runs in the same second
+    # (the scheduled job and the button) shared `_stage_<timestamp>` and, with
+    # the vector store's dump written into it, could each truncate the
+    # other's dump into one garbled file.
+    import tempfile
+    stage_dir = tempfile.mkdtemp(prefix=f"_stage_{timestamp}_", dir=_BACKUP_DIR)
 
-    # FLUSH THE VECTOR INDEX FIRST. The loop below snapshots every SQLite file
-    # through the backup API - chroma.sqlite3 included - but the HNSW vector
-    # segments are binary files copied with copytree, and chroma 0.5.23
-    # persists them only when a batch crosses its sync threshold. So the
-    # archive could pair an up-to-date chroma.sqlite3 with vector files missing
-    # their tail: metadata claiming vectors the index does not contain, which
-    # nothing reports until a restore is attempted.
+    # THE VECTOR STORE, AS ONE DUMP (2026-12-01). The store is Postgres, in a
+    # database of its own, so nothing of it is in the data directory the loop
+    # below copies: the archive carries it as VECTOR_DUMP_FILE, a psql script
+    # that recreates and refills the store (docs/runbook.md, "Restoring a
+    # backup"), read in one REPEATABLE READ snapshot, so a write landing while
+    # it runs is wholly in it or wholly out. That closes the window the
+    # embedded store's backup only narrowed: its vector files were plain
+    # copies a writer could advance past, after a flush of their unwritten
+    # tail that a process of its own (scripts/backup_cron.py) could not reach.
+    # Any process can read a database, so the scheduled run dumps the same
+    # store the serving process writes.
     #
-    # HONEST LIMIT: this narrows the window, it does not close it. A writer
-    # active DURING the copy can still advance past the flush - nothing pauses
-    # writers here, and the ingest locks are per-source by design.
-    #
-    # Only a process that holds the vector store has a tail to flush. The
-    # serving process does (app.database opens the client at import);
-    # scripts/backup_cron.py runs this function in a process of its own that
-    # never opens it, and importing app.database there would open a second
-    # client on a live store to flush nothing. That run logs the skip instead,
-    # and its archive keeps the exposure described above.
-    vector_store = sys.modules.get("app.database")
-    if vector_store is None:
-        log("backup_chroma_flush", skipped="vector store not open in this process")
-    else:
-        try:
-            log("backup_chroma_flush", **vector_store.flush_vector_segments())
-        except Exception as e:
-            # Never fail a backup over the flush - an unflushed archive still
-            # carries every SQLite file correctly, which is most of its value.
-            log_error("backup_chroma_flush_failed", error=f"{type(e).__name__}: {e}"[:300])
+    # An archive WITHOUT the store is not a backup of this instance: the
+    # documents that came from no file (uploads, API ingests) have no other
+    # copy. So a dump that fails still leaves the archive - every SQLite file
+    # in it is worth keeping - but the backup is not recorded as the last
+    # backup, the failure is logged, and the caller gets a 503 naming the
+    # archive; the scheduled job sees the error and records a failed run, so
+    # /api/backup-status alarms.
+    vector_dump_error = None
 
     try:
+        try:
+            from app.database import client as vector_store
+            with open(os.path.join(stage_dir, VECTOR_DUMP_FILE), "wb") as out:
+                counts = vector_store.dump(out)
+            log("backup_vector_dump", **counts)
+        except Exception as e:
+            vector_dump_error = f"{type(e).__name__}: {e}"[:300]
+            log_error("backup_vector_dump_failed", error=vector_dump_error)
+            try:
+                os.remove(os.path.join(stage_dir, VECTOR_DUMP_FILE))
+            except OSError:
+                pass
         for item in os.listdir(_DATA_DIR):
             if item == "backups":
+                continue
+            # A dump left in the data directory by a restore is not this
+            # instance's store now; the one written above is.
+            if item == VECTOR_DUMP_FILE:
                 continue
             # The pre-update copy (app.db, 2026-10-02) holds the old plaintext
             # secrets for its keep window; an archive must not carry them on.
@@ -508,12 +522,14 @@ def run_backup(current_user: dict = Depends(require_owner)):
             # sidecars are then redundant and deliberately skipped.
             if item.endswith(("-wal", "-shm")):
                 continue
-            # `.sqlite3` is here because CHROMA_PATH resolves to this same
-            # directory, and chroma names its store chroma.sqlite3. Matching
-            # only `.db` sent it down the copy2 branch below - copied live and
-            # mid-write, while the skip above dropped the -wal holding its most
-            # recent commits. That backup restored to a torn index missing its
-            # tail, and nothing said so until a restore was attempted.
+            # `.sqlite3` is here because the embedded vector store of the
+            # releases before 2026-12-01 kept chroma.sqlite3 in this directory,
+            # and a data directory from one of them still holds it: until its
+            # content is moved into the Postgres store it is the only copy of
+            # what that store held, so it is still archived, and archived
+            # consistently. Matching only `.db` once sent it down the copy2
+            # branch below - copied live and mid-write, while the skip above
+            # dropped the -wal holding its most recent commits.
             if item.endswith((".db", ".sqlite3")):
                 import sqlite3
                 src_conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
@@ -534,6 +550,17 @@ def run_backup(current_user: dict = Depends(require_owner)):
         )
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
+
+    if vector_dump_error is not None:
+        # Recorded as nothing, and no older archive is pruned for it: a store
+        # that stays down for longer than the retention window must not age
+        # the last whole archives out behind a row of partial ones.
+        log_error("backup_incomplete", admin=current_user["username"],
+                  file=os.path.basename(archive_path), missing="vector store")
+        raise HTTPException(status_code=503, detail=(
+            f"The archive {os.path.basename(archive_path)} was written without the "
+            "vector store, which could not be read; it is not a whole backup. "
+            "The details are in the server's log."))
 
     cutoff = _dt.datetime.now() - _dt.timedelta(days=_BACKUP_RETENTION_DAYS)
     for fname in os.listdir(_BACKUP_DIR):
