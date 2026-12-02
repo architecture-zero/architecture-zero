@@ -108,7 +108,12 @@ itself), so it reports healthy throughout. `/api/health/ready` is the check that
 sees it: while the instance has documents to serve (the shipped `knowledge/`
 folder counts), its retrieval-lane check embeds a fixed sentence through
 `EMBED_BASE`, at boot and on every pass, and readiness answers 503 while that
-fails.
+fails. The same check holds the embedder to the store: every collection
+records the embedder that made its vectors (model, server version, prefix
+mode, a probe's fingerprint), so after a change of model or Ollama version
+readiness answers 503 (`embedder_mismatch`) and the log names what differs,
+instead of searching old vectors with new questions (the runbook's "The
+embedder stamp").
 
 ```
 git clone https://github.com/architecture-zero/architecture-zero
@@ -124,8 +129,9 @@ live. The vector store publishes no port and sits on a network only the
 backend joins; `VECTOR_DB_PASSWORD` is the password of the one role the
 backend signs in as, and with none set the database is never made and the
 backend does not start. (Before 2026-12-01 the vector store was an embedded
-chromadb in `backend/data/`; upgrading an existing deployment is in the
-runbook, "The vector store".)
+chromadb in `backend/data/`; the runbook's "Moving the store to Postgres"
+carries an existing deployment's every record across, embedded again by the
+embedder you name, and verified.)
 
 Create the Owner account and ask your first question. Claiming a deployment
 takes a code that the backend prints to its own logs at boot - `docker compose
@@ -241,6 +247,10 @@ beyond the core and how modules graduate into it.
 - `vectordb/` - the vector database's image (`Dockerfile`, on the pinned
   pgvector base) and its first-start script (`initdb/`): the
   backend's role (not a superuser) and the pgvector extension
+- `packages/az-core/` - the modules every backend built on this core shares,
+  released as one wheel a backend pins by its sha256 (its README): among
+  them the vector store, the embedder stamp, and the two halves of the tool
+  that moves a store into it (`vector_export`, `vector_import`)
 - `docs/` - operator docs, ingested as corpus
 - `docker-compose.yml`, `backend/Dockerfile`, `frontend/Dockerfile`,
   `extractor/Dockerfile`, `vectordb/Dockerfile` - the single-VM shape

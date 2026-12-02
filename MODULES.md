@@ -23,7 +23,14 @@ platform's own seams, which are ordinary code paths, not a plugin API:
   backend built from this core shares. The compose file runs one beside the
   backend; a deployment that already runs Postgres points
   `VECTOR_DATABASE_URL` at its own, with pgvector installed and a role that
-  owns one schema, and nothing else changes.
+  owns one schema, and nothing else changes. Each collection carries an
+  embedder stamp (`az_core.embedder_stamp`: model, server version, prefix
+  mode, a probe's fingerprint), so any embedding server speaking Ollama's
+  API can serve, and a change of embedder is refused with a reason instead
+  of searched; and a store moves between embedders, or out of the chromadb
+  this core ran before 2026-12-01, with one tool in two halves
+  (`az_core.vector_export`, `az_core.vector_import`: export, embed against
+  the server the operator names, import, verify).
 
 Commercial modules are built on this same core, in a separate product.
 Today that means code carried in that product, not drop-in packages: a

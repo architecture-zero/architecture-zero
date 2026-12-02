@@ -102,8 +102,8 @@ file until a checkpoint). Keep `JWT_SECRET_KEY` as it is in `.env`; it is also
 the key the secrets in the database are encrypted under. Keep
 `VECTOR_DB_PASSWORD` as it is too: the database keeps the password it was
 first started with. The first update to a version with the Postgres vector
-store (2026-12-01) needs one line more, set before the `up`: "The vector
-store", below.
+store (2026-12-01) is its own procedure, which carries every record across:
+"Moving the store to Postgres", under "The vector store" below.
 
 `pull_bases.sh` pulls each base image the Dockerfiles name (python, node,
 nginx) before the build. Docker builds on the copy of a base this host pulled
@@ -613,18 +613,213 @@ there and a rebuild. A move to another Postgres MAJOR version cannot reuse
 the volume: take a backup, start the new version on an empty volume, and
 load the archive's `vector-store.sql` as a restore does.
 
-**Upgrading from the embedded store** (a deployment that ran before
-2026-12-01). Before the first `up` on this version, add VECTOR_DB_PASSWORD
-to `.env`, or the backend never starts. The first boot finds an empty store
-and indexes again everything that comes from a file - the `knowledge/`
-folder, the operator docs, the help pages and the system records - so those
-answer as before once the boot's syncs finish (the embed service has to be
-reachable for that, as for any ingest). Documents that came from no file -
-uploads through the Knowledge Base tab and `POST /api/ingest` - are in the
-old store's files only, which this version does not read: upload them again.
-The old files stay in `backend/data/` (`chroma.sqlite3` and its folders),
-untouched and still carried by every backup, until you delete them; a tool
-that moves their records into the new store is on the roadmap.
+### The embedder stamp
+
+A vector only means something beside vectors the same embedder made: the
+same model, served by the same engine, fed the same way. Chunk ids are
+content-addressed, so an unchanged chunk is never embedded again, and a
+change of embedder used to be silent - Ollama 0.30.0 began lowercasing
+nomic-embed-text's input, and a store made before it answered questions
+embedded after it, with nothing failing and retrieval quietly worse. Since
+az_core 1.8.0 (2026-12-01) every collection records the embedder that made
+its vectors, in the `embedder` column of `az_vector_collections`:
+
+- the model (`nomic-embed-text`; a `:latest` tag is the same model),
+- the embed server's version as it reports it (Ollama's `/api/version`;
+  unknown for a server that reports none),
+- the prefix mode: `none`, or `nomic` (nomic-embed-text's task prefixes, a
+  document embedded as `search_document: <text>` and a question as
+  `search_query: <text>`),
+- the width, and a probe: one fixed public sentence, embedded, its vector
+  scaled to unit length, rounded and hashed (the vector is kept too: it is
+  the embedding of a public sentence, nothing of anyone's documents).
+
+**When it is written.** A collection's first write of vectors stamps it with
+the backend's live embedder; the import tool (below) stamps each collection
+it makes. A collection with no stamp yet - an empty store, or one made before
+1.8.0 - is allowed, and its next write stamps it.
+
+**What the backend checks.** The retrieval lane's check (Monitoring, "The
+retrieval lane") embeds the probe on every pass, the first at boot, stamps
+the live embedder from it and compares it with every populated collection's
+stamp. Another model, server version or prefix mode, another width, or a
+probe whose vector moved further than the same model on another machine
+moves it (cosine below `EMBED_STAMP_MIN_COSINE`, 0.9999: a store embedded on
+a GPU and queried on a CPU at the same version passes) fails the check:
+`/api/health/ready` answers 503 (`embedder_mismatch`), and the log says what
+differs in one line, once per change, never a vector:
+
+    embedder_stamp_mismatch: kb_sales, knowledge_base by nomic-embed-text@0.22.1/none
+    (server_version 0.22.1 != 0.40.19); queries are embedded by
+    nomic-embed-text@0.40.19/none. Readiness fails until ...
+
+And the store refuses a write of vectors from another embedder into a
+stamped collection (`EmbedderMismatchError`, the same names), asked before
+the writer removes the row it replaces, so a refused write loses nothing.
+Two embedders' vectors are never mixed in one collection.
+
+**Reading it.** `docker compose exec vectordb psql -U postgres -d az_vectors
+-c "SELECT name, embedder->>'model', embedder->>'server_version',
+embedder->>'prefix_mode' FROM az_app.az_vector_collections"`. The boot's
+`vector_store` line names each collection's embedder too.
+
+**Settings.** `EMBED_PREFIX_MODE` (`none` by default, or `nomic`) is how this
+backend feeds documents and questions to the embedder; it must be the mode
+the store's stamp names, and a question to a collection is embedded in that
+collection's own mode. `EMBED_STAMP_ACCEPT` is a deliberate migration
+window: set it to the live embedder's label exactly as the mismatch line
+gives it (`<model>@<version>/<mode>`) and readiness passes while that
+embedder queries a store another one made (the log says so on every
+change). It accepts only the embedder it names, so left set after the
+window it accepts no later change; and it never lets a write through. Unset
+it once the store is embedded again. A value the backend does not take
+refuses to boot, by the setting's name.
+
+**What to do about a mismatch.** Put back the embedder that made the store
+(the model, the Ollama version, the prefix mode), or move the store to the
+new one: "Moving a store to another embedder", below.
+
+### Moving the store to Postgres
+
+For a deployment that ran before 2026-12-01, with chromadb's files in
+`backend/data/` (`chroma.sqlite3` and its folders). Every record moves -
+uploads and `POST /api/ingest` documents included - with its id, text and
+metadata as they are, and every document is embedded again by the embedder
+you name. The two halves are az_core modules: `vector_export` runs in the
+OLD image, the only one with chromadb, and `vector_import` in the new one.
+The old files are never written; they are the way back.
+
+The export file holds every document's text. Keep it in a folder of its
+own, outside any repository and outside `backend/data/` (which backups
+carry), readable by its owner alone; the export refuses any other place and
+writes the file 0600, new, never over another. Delete it when the import is
+verified (step 7).
+
+1. **Back up, note the old image, and stop the writes.** Before anything
+   is pulled or built, take the backup "Updating" takes first, then:
+
+       OLD="$(docker inspect az_backend --format '{{.Image}}')"
+       docker compose stop backend
+
+2. **A folder for the export**, owned by the data folder's owner (the
+   backend's user), 0700:
+
+       U="$(stat -c %u backend/data)"; G="$(stat -c %g backend/data)"
+       sudo install -d -m 0700 -o "$U" -g "$G" /srv/az-migrate
+
+3. **Export, in the old image**, offline, the data mounted read-only. The
+   script is this version's `packages/az-core/src/az_core/vector_export.py`
+   (a deployment that pins a release takes it from the release's wheel,
+   whose sha256 is the one in `backend/requirements-core.txt`):
+
+       docker run --rm --network none --user "$U:$G" \
+         -v "$PWD/backend/data:/app/data:ro" -v /srv/az-migrate:/export \
+         -v "$PWD/packages/az-core/src/az_core/vector_export.py:/tools/vector_export.py:ro" \
+         --entrypoint python "$OLD" \
+         /tools/vector_export.py --persist-dir /app/data --out /export/vectors.jsonl
+
+   It prints each collection's record count and nothing of any document.
+   Keep that output. A store whose ids do not add up stops the export and
+   leaves no file.
+
+4. **Update, and bring up the vector database alone.** Pull this version,
+   add VECTOR_DB_PASSWORD to `.env`, then:
+
+       docker compose build backend vectordb
+       docker compose up -d vectordb
+
+5. **Embed and import, in the new image, against the embedder you name**,
+   before the backend starts on the new store. First the dry run, which
+   embeds nothing and writes nothing (not even the tables) and says per
+   collection what the run will do:
+
+       docker compose run --rm --no-deps -v /srv/az-migrate:/export:ro \
+         --entrypoint python backend -m az_core.vector_import \
+         --in /export/vectors.jsonl \
+         --embed-base http://host.docker.internal:11434 --embed-model nomic-embed-text \
+         --dry-run
+
+   Then the same command without `--dry-run`. The store and its password
+   are the backend's own (VECTOR_DATABASE_URL, VECTOR_DB_PASSWORD); the
+   embedder is the one named here, not EMBED_BASE, so a store can be
+   embedded on a faster machine than the one that will query it - at the
+   same model and server version. `--prefix-mode nomic` embeds with the task
+   prefixes; `--header-env CF-Access-Client-Id:CF_ACCESS_CLIENT_ID` sends a
+   header whose value is read from the environment (pass the variable with
+   `-e CF_ACCESS_CLIENT_ID`, never its value on the command line), over
+   https only. The URL itself may carry no user name or password; the tool
+   follows no redirect and uses no proxy. Exit 0 is imported and verified;
+   2 is refused with nothing written (the line says why: a store holding
+   ids the export does not, rows with no stamp, a stamp naming another
+   embedder, an export cut short); 1 is a failure part way: what was written
+   stays, and the same command resumes from it, embedding only what is
+   missing.
+
+6. **Verify** (the run already did; `--verify-only` repeats it without
+   writing): each collection's record count, its count per `source`, per
+   `trust` value and per trust tier equal the export's, every vector is the
+   stamp's width, and a sample of ids round-trips - the stored text and
+   metadata are the export's, the stored vector is its text's embedding now,
+   and a search with it finds it. Any difference is named and exits 1.
+
+7. **Flip, then delete the export.** Set EMBED_BASE, EMBED_MODEL and
+   EMBED_PREFIX_MODE in `.env` to an embedder with the same model, server
+   version and prefix mode the import used, then:
+
+       docker compose up -d
+       bash backend/scripts/wait_backend_healthy.sh az_backend
+       curl -s http://localhost:8000/api/health/ready
+
+   Readiness reads `rag: ok`; `embedder_mismatch` means the backend's
+   embedder is not the store's (its log line names what differs). Ask a
+   question an uploaded document answers. Then delete the export:
+   `shred -u /srv/az-migrate/vectors.jsonl && rmdir /srv/az-migrate` (on a
+   copy-on-write or SSD file system `shred` cannot promise the blocks; `rm`
+   it, and keep the disk encrypted).
+
+8. **The way back.** The old files are untouched in `backend/data/`, and
+   every backup still carries them. To go back: the previous version's
+   checkout, the previous `.env` lines, `docker compose up -d` (the `$OLD`
+   image, or a rebuild of the previous version). The new store's volume can
+   stay for the next try. Delete the old files only once the new store has
+   served for a while: they hold every document too.
+
+### Moving a store to another embedder
+
+The next change of model, Ollama version or prefix mode, on a Postgres
+store. The import refuses to write into a collection another embedder
+stamped, so the new vectors go into a second database beside the first, and
+the flip is one setting:
+
+1. A superuser makes the second database, as the first start made the first:
+
+       docker compose exec -T vectordb psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+       CREATE DATABASE az_vectors_next;
+       \c az_vectors_next
+       CREATE EXTENSION IF NOT EXISTS vector;
+       CREATE SCHEMA az_app AUTHORIZATION az_app;
+       REVOKE ALL ON DATABASE az_vectors_next FROM PUBLIC;
+       GRANT CONNECT ON DATABASE az_vectors_next TO az_app;
+       REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+       SQL
+
+2. Stop the backend, and export the store in the new image into the
+   folder of step 2 above (`--from-database` reads Postgres and writes the
+   same file; it makes nothing and writes nothing in the store):
+
+       docker compose stop backend
+       docker compose run --rm --no-deps -v /srv/az-migrate:/export \
+         --entrypoint python backend -m az_core.vector_export \
+         --from-database postgresql://az_app@vectordb:5432/az_vectors \
+         --out /export/vectors.jsonl
+
+3. Import into the second database against the new embedder (step 5 above,
+   with `--database-url postgresql://az_app@vectordb:5432/az_vectors_next`),
+   and verify.
+4. Flip: VECTOR_DATABASE_URL to `az_vectors_next` and the EMBED_* settings
+   to the new embedder, `docker compose up -d`, readiness reads ok, delete
+   the export. The way back is the two settings as they were; drop the old
+   database once the new one has served for a while.
 
 ## The extractor service
 
@@ -783,8 +978,9 @@ whatever the file says, so restore only an archive you trust, as you would
 only put back a database you trust: one that came from this backup and was
 kept where nobody else could change it. An archive
 taken before 2026-12-01 has no `vector-store.sql`: its documents are in the
-embedded store's files, which this version does not read ("The vector
-store", below, says what happens to them).
+embedded store's files, which this version does not read; put the archive
+back on the version it was taken with, then move its store across ("Moving
+the store to Postgres", under "The vector store" below).
 
 **Hand the restored folder back before the restart** (the `chown` line). The
 unpack ran as root, and the backend runs as a user of its own: it could not
@@ -977,8 +1173,10 @@ until a check passes; its body shows `rag` as `ok`, `error`, `stale`,
 `pending`, `not_required`, `off` or `skipped`, and the Owner's detailed route gives the
 reason (`embed_unreachable`, `embed_model_missing`, `embed_refused`,
 `embed_malformed`, `vector_store_unreadable`, `vector_search_failed`,
-`probe_crashed`, and `vector_store_empty` when a corpus is expected and the
-store is empty - below).
+`probe_crashed`, `embedder_mismatch` when a collection's embedder stamp
+names another embedder than the one queries go to - "The embedder stamp",
+under "The vector store" - and `vector_store_empty` when a corpus is
+expected and the store is empty - below).
 
 - The lane is required when the instance has documents of its own to serve
   (the product help pages do not count), when `KNOWLEDGE_DIR` holds a

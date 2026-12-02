@@ -26,12 +26,20 @@ modules and their graduation policy live in [MODULES.md](MODULES.md).
   force-rebuild lever, and the three chromadb CVEs the dependency scan
   accepted. The reranker's numerics (numpy, onnxruntime, tokenizers) are
   pinned in the same change, at the versions the image resolved that day.
-  Upgrading an existing deployment is in the runbook ("The vector store"):
-  documents from the knowledge and docs folders index again on the first
-  boot; uploaded and API-ingested documents are not carried over from the
-  old store yet. Still ahead: the tool that moves an old store's records
-  into the new one, and a stamp of the embedder on each store, so a store
-  embedded by another model or version is refused rather than searched.
+  Upgrading an existing deployment is in the runbook ("Moving the store to
+  Postgres"). Since az_core 1.8.0 (2026-12-01) every record moves, uploads
+  and API-ingested documents included: an export run in the old image
+  (`az_core.vector_export`, chromadb's public API, no vectors) and an
+  import run in the new one (`az_core.vector_import`) that embeds every
+  document against the embedder the operator names, resumes where a failed
+  run stopped, and verifies counts per collection, per source and per trust
+  tier and a sample of ids round-trip. And each collection carries an
+  **embedder stamp** (model, the embed server's version, the prefix mode, a
+  probe's fingerprint): a write from another embedder is refused, and
+  readiness answers 503 while the query embedder is not the one that made
+  the store, so a model or engine change is a refusal with a reason rather
+  than quietly worse retrieval. nomic-embed-text's task prefixes are a
+  setting (`EMBED_PREFIX_MODE`), a query following its collection's stamp.
 - ~~**Index parameter adoption**~~ - RETIRED 2026-12-01 with the embedded
   store: it was about the HNSW parameters chromadb fixed at a collection's
   creation, and the Postgres store has no index to tune (see the entry
