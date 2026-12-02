@@ -384,8 +384,11 @@ class Collection:
         locked for the transaction when `lock`: writers to one collection
         take turns, and a delete_collection waits for them. A handle whose
         collection is gone raises, as chromadb's did."""
-        cur.execute("SELECT dimension FROM az_vector_collections WHERE id = %s"
-                    + (" FOR UPDATE" if lock else ""), (self.id,))
+        if lock:
+            cur.execute("SELECT dimension FROM az_vector_collections WHERE id = %s FOR UPDATE",
+                        (self.id,))
+        else:
+            cur.execute("SELECT dimension FROM az_vector_collections WHERE id = %s", (self.id,))
         row = cur.fetchone()
         if row is None:
             raise InvalidCollectionError(f"Collection {self.name} does not exist.")
