@@ -16,7 +16,8 @@ from app.rag_config import (
     RECENCY_HALF_LIFE_DAYS, RECENCY_FLOOR, RERANK_FETCH,
     derive_trust, department_key,
 )
-from az_core.env_num import env_int
+from az_core import embedder_stamp
+from az_core.env_num import env_float, env_int
 from az_core.vector_store import PgVectorClient, check_records
 
 log = logging.getLogger("database")
@@ -29,6 +30,118 @@ log = logging.getLogger("database")
 # read - removed 2026-10-30.
 EMBED_BASE  = os.getenv("EMBED_BASE", "http://host.docker.internal:11434")
 
+# THE EMBEDDER STAMP (2026-12-01; az_core/embedder_stamp.py says what one
+# holds and why). Each collection records the embedder that made its
+# vectors: the model, the embed server's version, the prefix mode below and
+# a probe's fingerprint. A write of vectors stamps a collection that has no
+# stamp and is refused by one whose stamp differs (the store's guard), and
+# the retrieval lane's probe compares the query embedder with every
+# populated collection's stamp, so readiness answers 503 while they differ.
+#
+# EMBED_PREFIX_MODE: how text is fed to the embedder. "none" (the default)
+# embeds it as it is; "nomic" adds nomic-embed-text's task prefixes, a
+# document as "search_document: <text>" and a query as "search_query:
+# <text>". A store's vectors are made in one mode, so this must be the mode
+# its stamp names (the stamp check refuses another); a query follows the
+# mode of the collection it searches.
+EMBED_PREFIX_MODE = (os.getenv("EMBED_PREFIX_MODE") or "none").strip().lower()
+if EMBED_PREFIX_MODE not in embedder_stamp.PREFIX_MODES:
+    # The value is not quoted: a setting on the wrong line can be a secret.
+    raise RuntimeError("EMBED_PREFIX_MODE is none or nomic (unset means none)")
+# EMBED_STAMP_ACCEPT: a deliberate migration window. Set to the label the
+# mismatch line names for the LIVE embedder ("<model>@<version>/<mode>"), it
+# lets readiness pass while that embedder queries a store another one made.
+# It accepts only the embedder it names, so left set it accepts no later
+# change, and it never lets a write mix two embedders in one collection.
+EMBED_STAMP_ACCEPT = (os.getenv("EMBED_STAMP_ACCEPT") or "").strip()
+# How close the probe of the same model and server version on two machines
+# must be (a GPU node that embedded the documents, the CPU that embeds the
+# queries): cosine 0.9999 by default.
+EMBED_STAMP_MIN_COSINE = env_float("EMBED_STAMP_MIN_COSINE", "0.9999")
+if not 0.0 < EMBED_STAMP_MIN_COSINE <= 1.0:
+    raise RuntimeError("EMBED_STAMP_MIN_COSINE is a number above 0 and at most 1")
+
+# The stamp of the embedder this process embeds with: (stamp, monotonic time
+# it was made), rebound whole. Made from the retrieval lane probe's vector on
+# every self-check pass, and before a document embed when it is missing or
+# older than _LIVE_STAMP_MAX_AGE; read from memory by the store's write guard
+# (_cached_live_stamp), which must never wait on an embed.
+_live_stamp: tuple | None = None
+_LIVE_STAMP_MAX_AGE = 600.0
+_live_stamp_lock = threading.Lock()
+
+
+def _embed_server_version() -> str | None:
+    """The embed server's version as it reports it (Ollama's GET
+    /api/version), or None when it reports none or cannot be asked. Never
+    follows a redirect: the answer must come from EMBED_BASE itself."""
+    try:
+        r = requests.get(f"{EMBED_BASE}/api/version", timeout=5, allow_redirects=False)
+        if r.status_code != 200:
+            return None
+        version = r.json().get("version")
+        if not isinstance(version, str):
+            return None
+        return version.strip()[:64] or None
+    except Exception:
+        return None
+
+
+def _stamp_from_probe(vector) -> dict:
+    """The live stamp for `vector`, the embedder's answer for
+    embedder_stamp.PROBE_TEXT embedded with no prefix."""
+    return embedder_stamp.make(EMBED_MODEL, _embed_server_version(), EMBED_PREFIX_MODE, vector)
+
+
+def _set_live_stamp(stamp: dict) -> None:
+    global _live_stamp
+    _live_stamp = (stamp, time.monotonic())
+
+
+def _cached_live_stamp() -> dict | None:
+    """The store's stamp provider (az_core.vector_store): the live stamp
+    from memory, or None before one was made."""
+    cached = _live_stamp
+    return cached[0] if cached else None
+
+
+def _warm_live_stamp() -> None:
+    """Make the live stamp when it is missing or old, before a document
+    embed: one embed of the probe and one version read, then from memory
+    for _LIVE_STAMP_MAX_AGE. A failure is logged and leaves the old one (the
+    document's own embed then fails or succeeds on its own); a write with no
+    live stamp is written unguarded and unstamped, and the next one stamps."""
+    cached = _live_stamp
+    if cached and time.monotonic() - cached[1] < _LIVE_STAMP_MAX_AGE:
+        return
+    with _live_stamp_lock:
+        cached = _live_stamp
+        if cached and time.monotonic() - cached[1] < _LIVE_STAMP_MAX_AGE:
+            return
+        try:
+            _set_live_stamp(_stamp_from_probe(
+                _embed(embedder_stamp.PROBE_TEXT, retries=1, timeout=15)))
+        except Exception as e:
+            log.warning("embedder stamp: the live embedder could not be stamped: %s",
+                        type(e).__name__)
+
+
+def _embed_document(text: str) -> list[float]:
+    """One document's vector, in EMBED_PREFIX_MODE, the live stamp made first
+    so the store's write guard has it."""
+    _warm_live_stamp()
+    return _embed(embedder_stamp.prefixed(text, EMBED_PREFIX_MODE, "document"))
+
+
+def _query_prefix_mode(col) -> str:
+    """The prefix mode a query to `col` is embedded in: its stamp's, so a
+    store made with task prefixes is asked with them; EMBED_PREFIX_MODE for a
+    collection with no stamp yet."""
+    stamp = getattr(col, "embedder", None)
+    if isinstance(stamp, dict) and stamp.get("prefix_mode") in embedder_stamp.PREFIX_MODES:
+        return stamp["prefix_mode"]
+    return EMBED_PREFIX_MODE
+
 # THE VECTOR STORE (2026-12-01): Postgres with pgvector, through az_core's
 # vector_store, in place of the chromadb 0.5.23 this module embedded until that
 # day. The client keeps chromadb's collection shape (az_core/vector_store.py
@@ -39,11 +152,17 @@ EMBED_BASE  = os.getenv("EMBED_BASE", "http://host.docker.internal:11434")
 # VECTOR_DB_PASSWORD, so the URL can sit in plain config and a log line, and
 # neither is ever logged here. docker-compose.yml and .env.example have both.
 VECTOR_DATABASE_URL = os.getenv("VECTOR_DATABASE_URL", "postgresql://az_app@vectordb:5432/az_vectors")
+# The client guards every write of vectors with the live stamp (THE EMBEDDER
+# STAMP, above): a collection with none takes it; one whose stamp differs
+# refuses the write, EMBED_STAMP_ACCEPT or not.
 client = PgVectorClient(
     VECTOR_DATABASE_URL,
     password=os.getenv("VECTOR_DB_PASSWORD") or None,
     pool_size=env_int("VECTOR_DB_POOL_SIZE", "8"),
     application_name="az-backend",
+    stamp_provider=_cached_live_stamp,
+    stamp_check=lambda stored, live: embedder_stamp.differences(
+        stored, live, EMBED_STAMP_MIN_COSINE),
 )
 
 # The store write lock (2026-11-24): store_write_lock below says what it is.
@@ -282,10 +401,12 @@ def _embed(text: str, retries: int = 2, timeout: float = 60) -> list[float]:
     last_err: Exception | None = None
     for attempt in range(retries + 1):
         try:
+            # No redirect is followed (2026-12-01): the text goes to
+            # EMBED_BASE and nowhere a redirect names (a 307 would resend it).
             response = requests.post(
                 f"{EMBED_BASE}/api/embeddings",
                 json={"model": EMBED_MODEL, "prompt": text},
-                timeout=timeout
+                timeout=timeout, allow_redirects=False,
             )
             response.raise_for_status()
             return response.json()["embedding"]
@@ -299,11 +420,63 @@ def _embed(text: str, retries: int = 2, timeout: float = 60) -> list[float]:
 
 
 # -- The retrieval lane, proven (AZ-02) ---------------------------------------
-_LANE_PROBE_TEXT = "Is the retrieval lane answering?"
+# The embedder stamp's probe since 2026-12-01 (it was "Is the retrieval lane
+# answering?"): one embed per pass proves the lane and stamps the live
+# embedder, from the same public sentence.
+_LANE_PROBE_TEXT = embedder_stamp.PROBE_TEXT
 
 # The collections the lane probe last found refusing its search - logged when
 # that set changes, not every pass (the self-check's own rule for its log).
 _lane_failed_last: tuple = ()
+# The stamp mismatch the probe last logged, the same way.
+_stamp_mismatch_last: tuple = ()
+
+
+def embedder_mismatches(collections, live: dict) -> list[tuple[str, dict, list[str]]]:
+    """(name, stored stamp, differences) for each collection whose stamp
+    names another embedder than `live`. A collection with no stamp is not
+    one: an empty store, or one no write has stamped yet, is allowed (its
+    first write stamps it)."""
+    out = []
+    for col in collections:
+        stored = getattr(col, "embedder", None)
+        if not isinstance(stored, dict):
+            continue
+        problems = embedder_stamp.differences(stored, live, EMBED_STAMP_MIN_COSINE)
+        if problems:
+            out.append((col.name, stored, problems))
+    return out
+
+
+def _report_stamp_mismatch(mismatched: list, live: dict, accepted: bool) -> None:
+    """One line naming what differs, when the set of mismatched collections
+    (or its acknowledgment) changes: the collections, each stored label, the
+    live label and the differing fields. Never a vector."""
+    global _stamp_mismatch_last
+    key = tuple((name, tuple(problems)) for name, _, problems in mismatched) + (accepted,)
+    if key == _stamp_mismatch_last:
+        return
+    _stamp_mismatch_last = key
+    if not mismatched:
+        log.info("embedder_stamp_ok: every stamped collection was embedded by %s",
+                 embedder_stamp.label(live))
+        return
+    by_stored: dict[str, list[str]] = {}
+    for name, stored, problems in mismatched:
+        by_stored.setdefault(f"{embedder_stamp.label(stored)} ({'; '.join(problems)})",
+                             []).append(name)
+    made = "; ".join(f"{', '.join(sorted(names))} by {what}" for what, names in by_stored.items())
+    if accepted:
+        log.warning("embedder_stamp_mismatch_acknowledged: %s; queries are embedded by %s, "
+                    "which EMBED_STAMP_ACCEPT names, so readiness passes for this migration "
+                    "window; writes into those collections stay refused", made,
+                    embedder_stamp.label(live))
+    else:
+        log.error("embedder_stamp_mismatch: %s; queries are embedded by %s. Readiness fails "
+                  "until the store is embedded again by this embedder (docs/runbook.md, "
+                  "\"Moving a store to another embedder\"), the embedder that made it is put "
+                  "back, or EMBED_STAMP_ACCEPT=%s acknowledges a migration window", made,
+                  embedder_stamp.label(live), embedder_stamp.label(live))
 
 
 def probe_retrieval_lane(rag_only: bool, corpus_expected: bool = False) -> dict:
@@ -336,6 +509,15 @@ def probe_retrieval_lane(rag_only: bool, corpus_expected: bool = False) -> dict:
     exception text: it reaches the Owner's view and the alert. Once retrieval
     is required, the help collection is searched with the rest - the help lane
     reads it at the same k.
+
+    The embedder stamp (2026-12-01): the probe's vector is the embedder
+    stamp's probe, so the same pass stamps the live embedder and compares
+    it with every populated collection's stamp. A collection made by
+    another embedder - another model, server version or prefix mode, or a
+    probe that moved - reads error (embedder_mismatch) after the searches
+    pass, and one line names what differs (_report_stamp_mismatch), unless
+    EMBED_STAMP_ACCEPT names the live embedder. A collection with no stamp
+    passes.
 
     corpus_expected (the AZ-02 security read): a deployment whose corpus is
     never legitimately empty passes True, and an empty store reads error -
@@ -375,6 +557,18 @@ def probe_retrieval_lane(rag_only: bool, corpus_expected: bool = False) -> dict:
     if (not isinstance(vector, list) or not vector
             or not all(isinstance(x, (int, float)) for x in vector)):
         return {"state": "error", "reason": "embed_malformed"}
+    # The embedder stamp (2026-12-01): the probe's vector stamps the live
+    # embedder, kept for the store's write guard, and every populated
+    # collection's stamp is compared with it. A stamp that cannot be made
+    # (the vector is not finite) is a malformed answer.
+    try:
+        live = _stamp_from_probe(vector)
+    except ValueError:
+        return {"state": "error", "reason": "embed_malformed"}
+    _set_live_stamp(live)
+    mismatched = embedder_mismatches([c for c, _ in searched], live)
+    accepted = bool(mismatched) and embedder_stamp.accepts(EMBED_STAMP_ACCEPT, live)
+    _report_stamp_mismatch(mismatched, live, accepted)
     if not populated and corpus_expected:
         return {"state": "error", "reason": "vector_store_empty"}
     k = _fetch_k(RERANK_FETCH)
@@ -391,6 +585,8 @@ def probe_retrieval_lane(rag_only: bool, corpus_expected: bool = False) -> dict:
     _lane_failed_last = names
     if failed:
         return {"state": "error", "reason": "vector_search_failed"}
+    if mismatched and not accepted:
+        return {"state": "error", "reason": "embedder_mismatch"}
     return {"state": "ok"}
 
 
@@ -712,7 +908,7 @@ def _prepare_chunk(doc_id: str, text: str, metadata: dict, department: str | Non
     the write; add_document runs both halves in the order it always ran."""
     meta = _gate_chunk(doc_id, text, metadata, department, quarantine_exempt)
     col = _get_collection(department)
-    return col, meta, _embed(text)
+    return col, meta, _embed_document(text)
 
 
 def _write_chunk(col, doc_id: str, text: str, meta: dict, embedding: list[float]) -> None:
@@ -724,6 +920,7 @@ def _write_chunk(col, doc_id: str, text: str, meta: dict, embedding: list[float]
     # not a scalar, text with a NUL - a caller's /api/ingest can send each)
     # must leave the row it was replacing where it is, not delete it and fail.
     check_records([doc_id], [meta], [text])
+    _embedder_preflight(col)
     with store_write_lock():
         _drop_held_rows(col, [doc_id])
         col.upsert(
@@ -733,6 +930,18 @@ def _write_chunk(col, doc_id: str, text: str, meta: dict, embedding: list[float]
             metadatas=[meta]
         )
         _invalidate_lexical_index(col.name)
+
+
+def _embedder_preflight(col) -> None:
+    """The store's embedder guard, asked BEFORE a writer drops the rows it
+    replaces (2026-12-01), as check_records asks the store's other refusals:
+    a write the guard would refuse (another embedder than the collection's
+    stamp names) leaves the rows it was replacing where they are, instead of
+    deleting them and then failing. The write itself is guarded again under
+    the collection's lock. A stand-in collection with no guard is not asked."""
+    check = getattr(col, "check_embedder", None)
+    if callable(check):
+        check()
 
 
 def _drop_held_rows(col, ids: list[str]) -> None:
@@ -768,9 +977,15 @@ def _embed_batch(texts: list[str]) -> list[list[float]]:
     """Batch embeddings: ONE HTTP round trip via Ollama's /api/embed (accepts
     an input array) instead of one /api/embeddings call per text. Falls back
     to the per-text legacy endpoint - which carries the retry/backoff - when
-    the batch endpoint is unavailable or answers with an unexpected shape."""
+    the batch endpoint is unavailable or answers with an unexpected shape.
+
+    Documents only: each text is fed in EMBED_PREFIX_MODE (a document's
+    prefix in mode nomic), and the live embedder stamp is made first when it
+    is missing or old, so the store's write guard has it (2026-12-01)."""
     if not texts:
         return []
+    _warm_live_stamp()
+    texts = [embedder_stamp.prefixed(t, EMBED_PREFIX_MODE, "document") for t in texts]
     try:
         # Timeout SCALES with the batch's PAYLOAD: Ollama computes the input
         # array sequentially, and embed time tracks TOKENS, not text count -
@@ -787,6 +1002,7 @@ def _embed_batch(texts: list[str]) -> list[list[float]]:
             json={"model": EMBED_MODEL, "input": texts},
             timeout=30 + max(12 * len(texts),
                              sum(len(t) for t in texts) // 250),
+            allow_redirects=False,   # as _embed: the documents go to EMBED_BASE only
         )
         response.raise_for_status()
         embs = response.json().get("embeddings")
@@ -830,6 +1046,7 @@ def add_documents_batch(entries: list[tuple[str, str, dict]],
         # Each slice embeds first, then takes the store write lock for its
         # write alone (2026-11-24; store_write_lock says why).
         check_records(ids[sl], metas[sl], texts[sl])   # before the drop (_write_chunk)
+        _embedder_preflight(col)
         with store_write_lock():
             _drop_held_rows(col, ids[sl])   # a write replaces, never merges (2026-10-29)
             col.upsert(ids=ids[sl], embeddings=embeddings,
@@ -1101,6 +1318,7 @@ def _replace_rows(col, rows: list[tuple[str, str, dict, list]]) -> None:
     MERGE metadata, so only a delete removes a key a row should not keep."""
     check_records([w[0] for w in rows], [w[2] for w in rows],
                   [w[1] for w in rows])   # before the delete (_write_chunk)
+    _embedder_preflight(col)
     with store_write_lock():
         col.delete(ids=[w[0] for w in rows])
         col.upsert(ids=[w[0] for w in rows], embeddings=[w[3] for w in rows],
@@ -1236,7 +1454,7 @@ def put_rows_back(rows: dict[str, tuple[str | None, dict, object]],
         for doc_id in sl:
             vector = rows[doc_id][2]
             if vector is None:
-                vectors.append(_embed(rows[doc_id][0]))
+                vectors.append(_embed_document(rows[doc_id][0]))
             else:
                 vectors.append(vector.tolist() if hasattr(vector, "tolist") else list(vector))
         # It puts writers' rows back, so it takes the store write lock like
@@ -1327,9 +1545,15 @@ def query_similar(query: str, n_results: int = 5,
     embedded, or a collection failed and none that answered returned a
     candidate - which each caller must say as one, never as an empty result.
     A collection that failed beside one that returned candidates costs only
-    its own candidates."""
+    its own candidates.
+
+    The query is embedded in the prefix mode of each collection it searches
+    (2026-12-01, _query_prefix_mode): EMBED_PREFIX_MODE first, and once more
+    only for a collection whose stamp names the other mode, whose own
+    failure then costs that collection alone."""
     try:
-        embedding = _embed(query)
+        query_vectors = {EMBED_PREFIX_MODE: _embed(
+            embedder_stamp.prefixed(query, EMBED_PREFIX_MODE, "query"))}
     except Exception as e:
         # Nothing can be searched without the query's vector: a TOTAL outage,
         # said as one - not a bare error that hides the cause, and never an
@@ -1365,6 +1589,10 @@ def query_similar(query: str, n_results: int = 5,
             count = col.count()
             if count == 0:
                 continue
+            mode = _query_prefix_mode(col)
+            if mode not in query_vectors:
+                query_vectors[mode] = _embed(embedder_stamp.prefixed(query, mode, "query"))
+            embedding = query_vectors[mode]
             # A failure of the search lands in the except below.
             results = _knn(col, embedding, min(fetch_k, count),
                            ["documents", "distances", "metadatas"], "query_similar")

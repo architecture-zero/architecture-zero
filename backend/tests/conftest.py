@@ -90,6 +90,20 @@ import app.database as _database_module  # noqa: E402
 _REAL_EMBED = _database_module._embed
 patch("app.database._embed", return_value=[0.0] * 768).start()
 
+# -- The embedder stamp's reads, closed (2026-12-01) --------------------------
+# A document embed first makes the live embedder stamp when it has none
+# (_warm_live_stamp: one more embed, of the probe), and every stamp asks the
+# embed server its version with requests.get - which the socket block below
+# does not cover, so on a workstation running an embed server a test would
+# read that server's real version. Both are stood in for: no warm-up (a test
+# that counts or reads the texts handed to _embed sees only its own), and no
+# version (None, as a server that reports none). The reals are kept for the
+# stamp's own tests (test_embedder_stamp_backend.py).
+_REAL_WARM_LIVE_STAMP = _database_module._warm_live_stamp
+_REAL_EMBED_SERVER_VERSION = _database_module._embed_server_version
+patch("app.database._warm_live_stamp", return_value=None).start()
+patch("app.database._embed_server_version", return_value=None).start()
+
 # -- The BATCH leg's socket, closed -------------------------------------------
 # The mock above covers `_embed` (the per-text leg) and leaves `_embed_batch`
 # open, so every batched write opened a REAL HTTP connection before falling back
