@@ -508,9 +508,41 @@ def test_describe_never_carries_a_password():
 def test_building_a_client_connects_nothing():
     c = vs.PgVectorClient("postgresql://nobody@127.0.0.1:1/none", connect_timeout=1)
     assert c._idle == []
-    with pytest.raises(psycopg.OperationalError) as e:
+    with pytest.raises(vs.VectorStoreError) as e:
         c.list_collections()
-    assert "hunter" not in str(e.value)
+    assert "could not be reached" in str(e.value)
+
+
+@pytest.mark.parametrize("dsn, password", [
+    # libpq quotes the token it cannot parse: here, the password itself.
+    ("postgresql://az_app:hunter2%zzsecret@127.0.0.1:1/db", None),
+    ("postgresql://az_app:hunter2secret@127.0.0.1:1/db", None),
+    ("postgresql://az_app@127.0.0.1:1/db?password=hunter2%zzsecret", None),
+    ("host=127.0.0.1 port=1 user=az_app password=hunter2secret dbname", None),
+    ("postgresql://az_app@127.0.0.1:1/db", "hunter2secret"),
+])
+def test_a_connection_failure_never_carries_a_password(dsn, password):
+    """The failure is raised with the driver's reason and without the
+    password or the original exception chained (a traceback would print
+    it), whatever form the password came in."""
+    import traceback
+    c = vs.PgVectorClient(dsn, password=password, connect_timeout=1)
+    with pytest.raises(vs.VectorStoreError) as e:
+        c.list_collections()
+    told = "".join(traceback.format_exception(e.value))
+    assert "hunter2" not in told, told
+    assert e.value.__cause__ is None and e.value.__context__ is None
+
+
+def test_the_redaction_keeps_the_user_name():
+    """What an operator checks first when a sign-in fails is the user it was
+    for: only the password is taken out."""
+    c = vs.PgVectorClient("postgresql://az_app:pw-in-url@db:5432/x?password=pw-in-query",
+                          password="pw-arg")
+    said = c._redact('FATAL: password authentication failed for user "az_app" '
+                     "(pw-in-url pw-in-query pw-arg)")
+    assert '"az_app"' in said
+    assert "pw-in" not in said and "pw-arg" not in said
 
 
 def test_a_connection_that_died_in_the_pool_is_not_handed_out(client, col):

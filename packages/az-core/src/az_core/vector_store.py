@@ -292,6 +292,20 @@ def _check_list(values, count: int, what: str, op: str) -> list:
     return list(values)
 
 
+def check_records(ids, metadatas=None, documents=None) -> None:
+    """Raise ValueError when these records could not be written, for the
+    same reasons a write refuses them (ids, metadata values, text), without
+    a database. For a caller that removes a stored row before it writes its
+    replacement: asked first, a refusal leaves the stored row where it is."""
+    ids = _check_ids(ids, "write")
+    if metadatas is not None:
+        for m in _check_list(metadatas, len(ids), "metadata", "write"):
+            _check_metadata(m, "write")
+    if documents is not None:
+        for d in _check_list(documents, len(ids), "document", "write"):
+            _check_document(d, "write")
+
+
 def _check_include(include, default, allowed, op: str) -> tuple:
     if include is None:
         return tuple(default)
@@ -628,25 +642,63 @@ class PgVectorClient:
         except ImportError as e:
             raise VectorStoreError(
                 "the vector store needs psycopg 3 (pip install 'az-core[pgvector]')") from e
+        # TCP keepalives and a user timeout, so a socket to a database that
+        # went away without closing it is found dead in tens of seconds, not
+        # at the kernel's default of minutes; and one fixed text encoding.
         kwargs = {"autocommit": True, "connect_timeout": self._connect_timeout,
-                  "application_name": self._application_name, "options": self._options}
+                  "application_name": self._application_name, "options": self._options,
+                  "client_encoding": "UTF8", "keepalives": 1, "keepalives_idle": 30,
+                  "keepalives_interval": 10, "keepalives_count": 3,
+                  "tcp_user_timeout": 60000}
         if self._password is not None:
             kwargs["password"] = self._password
-        return psycopg.connect(self._dsn, **kwargs)
+        try:
+            return psycopg.connect(self._dsn, **kwargs)
+        except Exception as e:
+            # The driver's reason is kept (refused, timed out, the password
+            # rejected), but never a secret: libpq quotes the piece of a
+            # connection string it could not parse, and that piece can be the
+            # password (a bad percent-escape in a URL's userinfo does it). So
+            # every form of the password is left out of what is raised.
+            reason = self._redact(f"{type(e).__name__}: {e}")
+        # Raised here, outside the except, so the original exception is not
+        # even attached (__context__) for an error reporter to print.
+        raise VectorStoreError("the vector store's database could not be reached: " + reason)
+
+    def _redact(self, text: str) -> str:
+        """`text` with every form of the password this client was given
+        replaced by ***: the password argument, the password in a URL's
+        userinfo (the user name stays, it is what an operator checks first)
+        or query string, and a key=value connection string's password."""
+        secrets = [s for s in (self._password,) if s]
+        userinfo = re.search(r"://([^@/?#]*)@", self._dsn)
+        if userinfo and ":" in userinfo.group(1):
+            secrets.append(userinfo.group(1).split(":", 1)[1])
+        secrets += re.findall(r"[?&]password=([^&#]*)", self._dsn)
+        kv = re.search(r"(?:^|\s)password\s*=\s*(\S+)", self._dsn)
+        if kv:
+            secrets.append(kv.group(1).strip("'\""))
+        for secret in sorted({s for s in secrets if s}, key=len, reverse=True):
+            text = text.replace(secret, "***")
+        return text
 
     def _take(self):
-        with self._lock:
-            while self._idle:
+        while True:
+            with self._lock:
+                if not self._idle:
+                    break
                 conn, last = self._idle.pop()
-                if conn.closed or conn.broken:
+            # Checked outside the lock: a round trip to a database that has
+            # gone quiet must not hold every other caller's take and give-back.
+            if conn.closed or conn.broken:
+                continue
+            if time.monotonic() - last > _IDLE_CHECK_SECONDS:
+                try:
+                    conn.execute("SELECT 1")
+                except Exception:
+                    _close_quietly(conn)
                     continue
-                if time.monotonic() - last > _IDLE_CHECK_SECONDS:
-                    try:
-                        conn.execute("SELECT 1")
-                    except Exception:
-                        _close_quietly(conn)
-                        continue
-                return conn
+            return conn
         return self._connect()
 
     def _give_back(self, conn) -> None:
@@ -814,6 +866,7 @@ class PgVectorClient:
             "-- Architecture Zero vector store dump, format 1, taken " + stamp,
             "-- Load with psql as the backend's role; it REPLACES the store's content.",
             "\\set ON_ERROR_STOP on",
+            "SET client_encoding = 'UTF8';",
             "BEGIN;",
             "CREATE EXTENSION IF NOT EXISTS vector;",
             *[stmt + ";" for stmt in SCHEMA_SQL],

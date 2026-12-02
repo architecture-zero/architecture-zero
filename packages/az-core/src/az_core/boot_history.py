@@ -11,7 +11,7 @@ the product was dead.
 That incident also settled what this module must NOT be. The write-side
 corruption cannot be probed from inside the process, because "the probe would BE
 the segfault" - which is why the fix there was an operator lever
-(force-rebuild.json), not a detector. So this does not touch Chroma, does not
+(force-rebuild.json), not a detector. So this does not touch the vector store, does not
 query an index, and cannot itself crash anything. It counts boots.
 
 The trick is telling a crash loop from a busy deploy day, since both restart the
