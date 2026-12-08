@@ -14,3 +14,11 @@ GHSA-g36m-r6gw-cj73=no call to anyio run_process or open_process in this backend
 # via python-jose. Every token here is HS256 (or RS256 from a sign-in provider), so the
 # ECDSA paths never run.
 GHSA-wj6h-64fc-37mp=no ES* algorithm and no ecdsa import in this backend (the guard reads app/)
+
+# SQLAlchemy below 2.0.59 (published 2026-12-04, fixed 2.0.59 the same day): the compiler's
+# placeholder tokens are replaced inside quoted names, so input used as a SQL name (a label,
+# a column, table or schema name) or a value rendered inline can run as SQL, given a
+# schema_translate_map, SQL Server, psycopg2 or PyMySQL with an expanding IN, or psycopg2's
+# executemany. Every name here is fixed in the code and every value is bound. Accepted
+# 2026-12-07 until the bump to 2.0.59; take this line out with it.
+GHSA-r8f3-r58r-x62g=no SQL name or inline value built from input in this backend (the guard reads app/)

@@ -18,6 +18,13 @@ FIX:
     (the advisory is the persistent stores' pickle.loads)
   - ecdsa's (the Minerva timing attack, every version, no fix; pip-audit's
     PYSEC-2026-1325): no ES* algorithm named and no ecdsa import under app/
+  - SQLAlchemy's compiler placeholder injection (GHSA-r8f3-r58r-x62g, below
+    2.0.59; accepted 2026-12-07 until the bump): it needs input in a SQL name
+    or an inline value, so none of the options that render or rewrite them
+    (schema_translate_map, literal_binds, postgresql_regconfig) named anywhere;
+    in a module that imports sqlalchemy, no label, column, table or quoted name
+    from anything but a string constant; no text() SQL formatted from a
+    function's own parameter (one assignment deep)
 CONTROL:
   - the scan reads each guarded fact the way a planted source shows it
 """
@@ -112,7 +119,70 @@ def _persistent_jobstore(src):
     return hits
 
 
+SQL_INLINE_OPTIONS = {"schema_translate_map", "literal_binds", "postgresql_regconfig"}
+SQL_NAMERS = {"literal_column", "column", "table", "quoted_name", "label", "Table"}
+
+
+def _imports_sqlalchemy(tree):
+    return any((isinstance(n, ast.Import) and any(a.name.split(".")[0] == "sqlalchemy" for a in n.names))
+               or (isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == "sqlalchemy")
+               for n in ast.walk(tree))
+
+
+def _formatted_names(node):
+    """The names a SQL string is formatted with: an f-string's values, the right
+    side of a % format, a .format() call's arguments."""
+    parts = []
+    if isinstance(node, ast.JoinedStr):
+        parts = [v.value for v in node.values if isinstance(v, ast.FormattedValue)]
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mod, ast.Add)):
+        parts = [node.left, node.right]
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+        parts = list(node.args) + [k.value for k in node.keywords]
+    return {n.id for p in parts for n in ast.walk(p) if isinstance(n, ast.Name)}
+
+
+def _sql_from_input(src):
+    """The paths GHSA-r8f3-r58r-x62g needs: input in a SQL identifier (a label,
+    a column, table or schema name) or a value rendered inline."""
+    tree = ast.parse(src)
+    hits = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.keyword) and n.arg in SQL_INLINE_OPTIONS:
+            hits.append(n.arg)
+        elif isinstance(n, ast.Constant) and n.value in SQL_INLINE_OPTIONS:
+            hits.append(n.value)
+        elif isinstance(n, ast.Attribute) and n.attr in SQL_INLINE_OPTIONS:
+            hits.append(n.attr)
+    if _imports_sqlalchemy(tree):
+        for n in ast.walk(tree):
+            if not isinstance(n, ast.Call) or not n.args:
+                continue
+            name = n.func.id if isinstance(n.func, ast.Name) else getattr(n.func, "attr", "")
+            first = n.args[0]
+            if name in SQL_NAMERS and not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+                hits.append("%s(%s)" % (name, ast.unparse(first)[:40]))
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        a = fn.args
+        tainted = {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs}
+        tainted |= {x.arg for x in (a.vararg, a.kwarg) if x}
+        for _ in range(2):  # a parameter passed on through one or two assignments
+            for s in ast.walk(fn):
+                if isinstance(s, ast.Assign) and {x.id for x in ast.walk(s.value) if isinstance(x, ast.Name)} & tainted:
+                    tainted |= {t.id for t in s.targets if isinstance(t, ast.Name)}
+        for n in ast.walk(fn):
+            if (isinstance(n, ast.Call) and n.args
+                    and (n.func.id if isinstance(n.func, ast.Name) else getattr(n.func, "attr", "")) == "text"):
+                used = _formatted_names(n.args[0]) & tainted
+                if used:
+                    hits.append("text() formatted from %s in %s()" % (", ".join(sorted(used)), fn.name))
+    return hits
+
+
 GUARDS = {
+    "GHSA-r8f3-r58r-x62g": ("no SQL name or inline value from input", _sql_from_input),
     "GHSA-955g-x97g-8mcp": ("no multi-host DSN type", _multi_host),
     "GHSA-gj4f-r7mf-jjxh": ("no Fraction field", _fraction),
     "GHSA-3r8g-cqwr-jr29": ("no pydantic dataclass or pydantic-validated TypedDict", _pydantic_dataclass_or_typeddict),
@@ -163,3 +233,16 @@ def test_control_each_guard_sees_its_fact_in_a_planted_source():
     assert _ecdsa_path("from jose import jwt\njwt.encode(c, k, algorithm='ES256')\n") == ["ES256"]
     assert _ecdsa_path("from ecdsa import SigningKey\n") == ["from ecdsa"]
     assert _ecdsa_path("ALGORITHM = 'HS256'\nPAT = r'id_(?:rsa|ecdsa)'\n") == []
+    # SQLAlchemy's (GHSA-r8f3-r58r-x62g): each path seen, and the shapes this backend uses left alone
+    assert _sql_from_input("e = engine.execution_options(schema_translate_map={'t': 'main'})\n") == ["schema_translate_map"]
+    assert _sql_from_input("s = q.compile(compile_kwargs={'literal_binds': True})\n") == ["literal_binds"]
+    assert _sql_from_input("from sqlalchemy import select\ndef f(c, q):\n    return select(c.label(q))\n") == ["label(q)"]
+    assert _sql_from_input("from sqlalchemy import literal_column\nx = literal_column(name)\n") == ["literal_column(name)"]
+    assert _sql_from_input("from sqlalchemy import text\ndef f(db, col):\n    db.execute(text(f'SELECT {col} FROM t'))\n") == [
+        "text() formatted from col in f()"]
+    assert _sql_from_input("from sqlalchemy import text\ndef f(db, col):\n    c = col.strip()\n    db.execute(text('SELECT %s' % c))\n") == [
+        "text() formatted from c in f()"]
+    assert _sql_from_input("from sqlalchemy import select\nx = select(t.c.a.label('total'))\n") == []
+    assert _sql_from_input("from sqlalchemy import text\nSTALE = 'SELECT 1'\ndef f(db, days):\n"
+                           "    db.execute(text(f'DELETE FROM m WHERE s IN ({STALE})'), {'d': days})\n") == []
+    assert _sql_from_input("import embedder_stamp\nx = embedder_stamp.label(live)\n") == []
