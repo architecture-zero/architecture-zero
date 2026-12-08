@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "az-core"
 # The release tag is az-core-v<this>; the release workflow refuses a tag that
 # names any other version, and the package's tests hold az_core.__version__ to it.
-version = "1.7.0"
+version = "1.7.1"
 description = "The modules every Architecture Zero backend shares, in one place."
 readme = "README.md"
 license = "Apache-2.0"

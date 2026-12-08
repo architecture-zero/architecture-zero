@@ -41,6 +41,8 @@ python -m az_core.repo_advisories --installed --package-lock frontend/package-lo
 
 Run it in an environment that holds exactly the image's packages (`--installed` reads the transitive tree). Exit 1 is a pin in an unaccepted range, exit 2 a registry or repository it could not read (a scan that read nothing never passes). An acceptance that no longer holds a pin is named, and so is every gap: a package whose registry names no GitHub repository, or a range it cannot read. The release also carries the extractor on pypdf 7.2.0, past fourteen of pypdf's repository advisories its 6.21.4 sat in.
 
+1.7.1 changes no module here. It rebuilds the extractor image on its base as patched the day it was cut (2026-12-08: Debian's OpenSSL fix for two QUIC denial-of-service CVEs, which the box, having no network, never reaches), for a backend that runs 1.7.0 and has not yet moved to 1.8. Its tree also carries the accepted SQLAlchemy advisory (GHSA-r8f3-r58r-x62g, until the bump to 2.0.59) and its guard, as the 1.8 line does.
+
 The deploy scripts every backend runs on its build host (`wait_backend_healthy.sh`,
 `pull_bases.sh`, and since 1.2.0 `check_extractor.sh`) are not in the package:
 they are the core's `backend/scripts/`, which the core-scripts action
