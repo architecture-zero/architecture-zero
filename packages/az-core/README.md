@@ -52,6 +52,8 @@ And since 1.8.0: `vector_store`, the vector store every backend searches: Postgr
 
 1.8.1 changes no module here. The release carries the extractor image on Python 3.13 (the core moved from 3.11, 2026-12-01): the base both the core's images build on, pinned by digest, with no setuptools or wheel in the box. Its socket, its wire and its locks are as they were. The package still installs on 3.11 and later, and its tests run on 3.11 and 3.13, so a surface still on 3.11 can take it; the extractor is a box of its own behind the same wire, so a backend on either Python reads through it. `check_extractor.sh` now runs the client in the core's 3.13 base by default: a surface whose backend still builds on 3.11 names its own base in `CHECK_EXTRACTOR_CLIENT_IMAGE`, or moves in the same commit.
 
+1.8.2 changes no module here. Its extractor image runs pypdf 7.3.1, past three of pypdf's repository advisories published 2026-12-08 (GHSA-q6rc-4jr6-xr5p, GHSA-qhwx-25gm-r8w7, GHSA-cqgj-xrgp-fjxw: unbounded memory on a crafted file's character maps, named destinations and outlines), which 7.2.0 sat in. The box's memory cap already held each to the one file that carried it. 1.7.2 carries the same pin for a backend still on the 1.7 line.
+
 The deploy scripts every backend runs on its build host (`wait_backend_healthy.sh`,
 `pull_bases.sh`, and since 1.2.0 `check_extractor.sh`) are not in the package:
 they are the core's `backend/scripts/`, which the core-scripts action
