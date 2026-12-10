@@ -43,6 +43,8 @@ Run it in an environment that holds exactly the image's packages (`--installed` 
 
 1.7.1 changes no module here. It rebuilds the extractor image on its base as patched the day it was cut (2026-12-08: Debian's OpenSSL fix for two QUIC denial-of-service CVEs, which the box, having no network, never reaches), for a backend that runs 1.7.0 and has not yet moved to 1.8. Its tree also carries the accepted SQLAlchemy advisory (GHSA-r8f3-r58r-x62g, until the bump to 2.0.59) and its guard, as the 1.8 line does.
 
+1.7.2 changes no module here. Its extractor image runs pypdf 7.3.1, past three of pypdf's repository advisories published 2026-12-08 (GHSA-q6rc-4jr6-xr5p, GHSA-qhwx-25gm-r8w7, GHSA-cqgj-xrgp-fjxw: unbounded memory on a crafted file's character maps, named destinations and outlines), which 7.2.0 sat in. The box's memory cap already held each to the one file that carried it. The 1.8 line takes the same pin as 1.8.2.
+
 The deploy scripts every backend runs on its build host (`wait_backend_healthy.sh`,
 `pull_bases.sh`, and since 1.2.0 `check_extractor.sh`) are not in the package:
 they are the core's `backend/scripts/`, which the core-scripts action
