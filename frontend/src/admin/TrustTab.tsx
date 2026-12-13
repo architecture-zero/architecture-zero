@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { actionError, emitError, guardedPoll } from '../errorSurface'
 import { PRIMARY_COLOR } from '../theme'
 import { honestyDay, measuredText } from '../TrustPanel'
+import { useGuardedPatch, SaveErrorLine, SaveBar } from './settingsControls'
 
 // ── Tab: Trust ─────────────────────────────────────────────────────────────
 
@@ -39,6 +40,8 @@ interface AdminTrustData {
     question_set: { total: number; honesty: number }
   }
   instrument?: { hybrid_persona_grounding: boolean; judge_input_boundary: boolean }
+  // The operator's note as the public page shows it (null: no note).
+  note?: string | null
 }
 
 function trustBandText(b: TrustBand | null | undefined): string {
@@ -74,10 +77,94 @@ function TrustTile(props: { value: string; label: string; note: string; good?: b
   )
 }
 
+// The note's cap, the server's TRUST_NOTE_MAX_CHARS (app/trust_panel.py): the
+// config PATCH refuses a longer note with 400, and the panel caps it again on read.
+const TRUST_NOTE_MAX_CHARS = 280
+
+// THE PANEL'S NOTE, EDITED WHERE THE PANEL IS (2026-12-12). trust_panel_note, the
+// one hand-written line the public page shows above its numbers, was set through
+// PATCH /api/admin/config alone; this is its field. Its starting value is the note
+// the trust payload carries, which is the text the public page shows (stripped and
+// capped), so the box never holds a value the page does not. The write is the
+// config PATCH, which takes manage_system, so the box shows only to an account
+// holding it (the Owner passes everything, as the server's check does); an account
+// that opens this tab on view_analytics alone sees the note as text, never a box
+// whose save would answer 403.
+function TrustNoteField({ api, headers, note, canEdit, onSaved }: {
+  api: string
+  headers: () => Record<string, string>
+  note: string | null | undefined
+  canEdit: boolean
+  onSaved: () => void
+}) {
+  const shown = note || ''
+  const [text, setText] = useState(shown)
+  // What the page shows, as of the last read or accepted save: Save is lit only
+  // while the trimmed box differs from it.
+  const [baseline, setBaseline] = useState(shown)
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const { guardedPatch, saveErr } = useGuardedPatch(api, headers)
+
+  if (!canEdit) {
+    if (!shown) return null
+    return (
+      <div className="max-w-2xl">
+        <p className="text-xs text-gray-500 mb-1">Note on the public page</p>
+        <p className="text-sm text-gray-300 border-l-2 border-gray-600 pl-3">{shown}</p>
+      </div>
+    )
+  }
+
+  // The server strips the note before it caps it, and the page shows it
+  // stripped, so the box is compared and sent the same way.
+  const sent = text.trim()
+  const dirty = sent !== baseline
+
+  const save = async () => {
+    setSaving(true)
+    const ok = await guardedPatch('/api/admin/config', { trust_panel_note: sent })
+    setSaving(false)
+    if (!ok) return
+    setBaseline(sent)
+    setText(sent)
+    setSaved(true)
+    setTimeout(() => setSaved(false), 2000)
+    onSaved()
+  }
+
+  return (
+    <section className="max-w-2xl space-y-2">
+      <SaveErrorLine text={saveErr} />
+      <div>
+        <label htmlFor="trust-panel-note" className="text-xs text-gray-300 font-medium">
+          Note on the public page
+        </label>
+        <p className="text-xs text-gray-500 mt-0.5">
+          One line of plain text shown above the numbers, set apart as the one
+          thing on the page written by hand. Leave it empty for no note.
+        </p>
+      </div>
+      <textarea
+        id="trust-panel-note"
+        value={text}
+        onChange={e => setText(e.target.value)}
+        rows={2}
+        maxLength={TRUST_NOTE_MAX_CHARS}
+        className="w-full bg-gray-900 border border-gray-700 focus:border-blue-500/60 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 outline-none resize-none leading-relaxed"
+      />
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs text-gray-600 tabular-nums">{sent.length} / {TRUST_NOTE_MAX_CHARS}</span>
+        <SaveBar label="Save Note" dirty={dirty} saving={saving} saved={saved} onSave={save} />
+      </div>
+    </section>
+  )
+}
+
 export function TrustTab({ api, headers, currentUser }: {
   api: string
   headers: () => Record<string, string>
-  currentUser: { role: string } | null
+  currentUser: { role: string; permissions?: string[] } | null
 }) {
   const [data, setData] = useState<AdminTrustData | null>(null)
   const [error, setError] = useState('')
@@ -90,6 +177,9 @@ export function TrustTab({ api, headers, currentUser }: {
       .then(setData).catch(e => setError(String(e)))
   }
   useEffect(load, [])
+  // The note's write takes manage_system; the Owner passes every check.
+  const canEditNote = currentUser?.role === 'owner'
+    || (currentUser?.permissions || []).includes('manage_system')
 
   // The first measurement, from the tab that displays it. A retrieval-only
   // pass on purpose: it needs no model calls, so it costs nothing and cannot
@@ -214,6 +304,8 @@ export function TrustTab({ api, headers, currentUser }: {
             does not stop it - the run continues server-side.
           </p>
         )}
+        <TrustNoteField api={api} headers={headers} note={data.note}
+          canEdit={canEditNote} onSaved={load} />
       </div>
     )
   }
@@ -284,6 +376,9 @@ export function TrustTab({ api, headers, currentUser }: {
             : 'Values are from a single run at the current configuration so far; repeat runs at the same configuration widen them into low-high bands rather than one lucky point.'}
         </p>
       </div>
+
+      <TrustNoteField api={api} headers={headers} note={data.note}
+        canEdit={canEditNote} onSaved={load} />
 
       {data.provenance && (
         <section className="bg-gray-800/30 border border-gray-700/50 rounded-xl p-5">
