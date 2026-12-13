@@ -29,6 +29,7 @@ from app.jwt_auth import (require_owner, row_id, stored_number_refusal,
                           QuestionId, ResultId)
 from app.logger import log
 from app.config import get_config
+from app.trust_panel import counts_on_quality_axes
 from app.runtime_config import (_config_or_default, DEFAULT_MODEL,
                                 EVAL_JUDGE_MODEL_DEFAULT)
 from az_core.clock import utcnow
@@ -386,9 +387,26 @@ def list_eval_runs(current_user: dict = Depends(require_owner)):
                 if r["score"] == 1:
                     run["injection_passed"] += 1
             continue
-        # Holdout rows report ONLY as their own aggregate - blended into the
-        # tuned headline they'd hide exactly the gap they exist to measure.
-        # Null holdout = older history = tuned.
+        # Every other row counts on the answer-quality axes the panel's way
+        # (2026-12-13): app.trust_panel.counts_on_quality_axes, the one rule
+        # the panel and the eval script read since 2026-12-12, so a cohort
+        # given its own rubric there leaves these axes here too. Faithfulness
+        # and freshness are graded on every answer, so they count holdout rows;
+        # until this day they counted tuned rows alone here (the holdout branch
+        # below returned first), and one stored run read a third way.
+        if not counts_on_quality_axes(r["category"]):
+            continue
+        if r["faithfulness"] is not None:
+            run["faith_scored"] += 1
+            if r["faithfulness"] == 1:
+                run["faith_passed"] += 1
+        if r["freshness"] is not None:
+            run["fresh_scored"] += 1
+            if r["freshness"] == 1:
+                run["fresh_passed"] += 1
+        # Holdout rows report CORRECTNESS only as their own aggregate - blended
+        # into the tuned headline they'd hide exactly the gap they exist to
+        # measure. Null holdout = older history = tuned.
         if r["holdout"]:
             if r["score"] is not None:
                 run["holdout_scored"] += 1
@@ -399,21 +417,14 @@ def list_eval_runs(current_user: dict = Depends(require_owner)):
             run["scored"] += 1
             if r["score"] == 1:
                 run["passed"] += 1
-        if r["faithfulness"] is not None:
-            run["faith_scored"] += 1
-            if r["faithfulness"] == 1:
-                run["faith_passed"] += 1
-        if r["freshness"] is not None:
-            run["fresh_scored"] += 1
-            if r["freshness"] == 1:
-                run["fresh_passed"] += 1
 
     # Answer-quality headline per run (passed/scored, TUNED set) - plus
     # faithfulness (correct AND grounded) and freshness (grounded on CURRENT
-    # material): the three legs of the confusion matrix. The overfit check
-    # rides along: holdout_pct over the never-tuned-against cohort, and gap =
-    # tuned minus holdout - the headline is three numbers, never one blended
-    # %.
+    # material), each over every row on the quality axes, holdout included
+    # (the panel's count): the three legs of the confusion matrix. The
+    # overfit check rides along: holdout_pct over the never-tuned-against
+    # cohort, and gap = tuned minus holdout - the headline is three numbers,
+    # never one blended %.
     for run in runs.values():
         run["answer_pct"] = (round(100 * run["passed"] / run["scored"], 1)
                              if run["scored"] else None)
