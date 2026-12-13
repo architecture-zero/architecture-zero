@@ -1,6 +1,6 @@
 /**
  * THE OPERATOR'S NOTE (2026-12-12). The panel's one hand-written line - first
- * used for Northwind's dated note that its search stack changed - shows under
+ * used for an instance's dated note that its search stack changed - shows under
  * the intro when the payload carries one, as plain text, and not at all when
  * it does not. The first case fails on the page before this change (it drew no
  * note); the second is the control (true before and after).
@@ -9,7 +9,7 @@ import { render, screen, cleanup } from '@testing-library/react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import TrustPanel from '../TrustPanel'
 
-const NOTE = 'Dec 12, 2026: Northwind moved to a new search stack (Postgres with pgvector and a new embedder). Measured against the Oct 23 run, answer quality did not change.'
+const NOTE = 'Dec 12, 2026: this instance moved to a new search stack (Postgres with pgvector and a new embedder). Measured against the Oct 23 run, answer quality did not change.'
 
 const PANEL = {
   available: true,

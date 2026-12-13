@@ -1,6 +1,6 @@
 """The trust panel's note (2026-12-12): an operator's one line on the public page.
 
-First use: Northwind's dated line that its search stack changed under its
+First use: a dated line that an instance's search stack changed under its
 numbers. The panel derives every number from stored eval rows; the note is
 the one thing on it an admin writes by hand, so it has its own key, a cap on
 write and on read, and it never moves the run-setup stamp (a sentence on a
@@ -14,7 +14,7 @@ from app.config import get_config, set_config
 from app.run_setup import run_setup_stamp
 
 _KEY = tp.TRUST_NOTE_KEY
-_TEXT = ("Dec 12, 2026: Northwind moved to a new search stack (Postgres with "
+_TEXT = ("Dec 12, 2026: this instance moved to a new search stack (Postgres with "
          "pgvector and a new embedder). Measured against the Oct 23 run, answer "
          "quality did not change.")
 

@@ -47,7 +47,7 @@ _CACHE_TTL_SECONDS = 60
 # so a stale answer was served indefinitely. Two entries need two clocks.
 _cache: dict = {"public": None, "admin": None, "public_at": 0.0, "admin_at": 0.0}
 
-# The operator's note (2026-12-12; first use, Northwind's dated line that the
+# The operator's note (2026-12-12; first use, a dated line that an instance's
 # search stack changed under its numbers): one line of plain text the page
 # shows above the tiles, written by an admin (PATCH /api/admin/config), never
 # derived, so it is the one hand-set thing on the panel and says so by being
