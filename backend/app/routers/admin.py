@@ -31,6 +31,7 @@ from app.jwt_auth import require_owner, require_permission
 from app.permissions import is_owner
 from app.security import validate_outbound_url
 from app.logger import log, log_error
+from app.trust_panel import TRUST_NOTE_KEY, TRUST_NOTE_MAX_CHARS, clear_trust_cache
 from app.runtime_config import (_config_or_default, _ollama_get, DEFAULT_MODEL,
                                 EVAL_JUDGE_MODEL_DEFAULT, MAX_CONTEXT_TOKENS,
                                 ENCRYPTION_AT_REST_VERIFIED, _DATA_DIR)
@@ -163,7 +164,10 @@ def admin_set_config(body: dict, current_user: dict = Depends(require_permission
                "rerank_enabled", "rerank_model", "rerank_provider",
                "rerank_remote_url", "rerank_hosted_vendor", "rerank_hosted_model",
                "rag_similarity_threshold",
-               "default_rag_enabled", "guest_mode_enabled"}
+               "default_rag_enabled", "guest_mode_enabled",
+               # The trust panel's note (2026-12-12): plain text the public
+               # page shows, capped below; no answer path reads it.
+               TRUST_NOTE_KEY}
     # Refuse unknown keys BY NAME (2026-08-27). Both skips below used to be a
     # bare `continue`: a key outside the allowlist, and a non-list `suggestions`,
     # were dropped in silence and answered 200 - and the audit line logged the
@@ -240,6 +244,13 @@ def admin_set_config(body: dict, current_user: dict = Depends(require_permission
             raise HTTPException(
                 status_code=400,
                 detail="rag_similarity_threshold must be between 0 and 1")
+    # The trust panel's note goes on the PUBLIC page, so it is held to one
+    # short line here, before the first write (the panel caps it again on
+    # read). Text only, as the pass above already requires.
+    if isinstance(body.get(TRUST_NOTE_KEY), str) and len(body[TRUST_NOTE_KEY].strip()) > TRUST_NOTE_MAX_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{TRUST_NOTE_KEY} must be at most {TRUST_NOTE_MAX_CHARS} characters")
     # OWNER-ONLY KEYS, checked before anything is written so a mixed body is
     # refused whole rather than half-applied. rerank_remote_url is an arbitrary
     # destination for candidate chunk text - the same capability as
@@ -322,6 +333,9 @@ def admin_set_config(body: dict, current_user: dict = Depends(require_permission
     # commits its own session per key, so an exception partway through leaves
     # the earlier keys committed and no line here at all.
     log("admin_config_update", admin_id=current_user["id"], keys=sorted(written))
+    if TRUST_NOTE_KEY in written:
+        # The panel is cached a minute; a saved note shows on the next load.
+        clear_trust_cache()
     return get_all_config_masked()
 
 

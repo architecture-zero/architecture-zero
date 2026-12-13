@@ -47,6 +47,23 @@ _CACHE_TTL_SECONDS = 60
 # so a stale answer was served indefinitely. Two entries need two clocks.
 _cache: dict = {"public": None, "admin": None, "public_at": 0.0, "admin_at": 0.0}
 
+# The operator's note (2026-12-12; first use, Northwind's dated line that the
+# search stack changed under its numbers): one line of plain text the page
+# shows above the tiles, written by an admin (PATCH /api/admin/config), never
+# derived, so it is the one hand-set thing on the panel and says so by being
+# set apart. Empty means no note. Capped on write and again here, so a row
+# written around the endpoint cannot grow the public page. Kept out of the
+# run-setup stamp (app/run_setup.py): the page's words are not a setting any
+# answer reads.
+TRUST_NOTE_KEY = "trust_panel_note"
+TRUST_NOTE_MAX_CHARS = 280
+
+
+def _note() -> str | None:
+    from app.config import get_config
+    note = (get_config(TRUST_NOTE_KEY, "") or "").strip()
+    return note[:TRUST_NOTE_MAX_CHARS] or None
+
 
 def _pct(vals) -> float | None:
     vals = [v for v in vals if v is not None]
@@ -173,7 +190,8 @@ def derive_trust_panel(admin: bool = False) -> dict:
 
     if not complete:
         result = {"available": False,
-                  "reason": "no complete measured runs yet"}
+                  "reason": "no complete measured runs yet",
+                  "note": _note()}
         _cache[key] = result
         _cache[key + "_at"] = now
         return result
@@ -274,6 +292,7 @@ def derive_trust_panel(admin: bool = False) -> dict:
         # True by construction: the same-family guard refuses a writer/judge
         # pairing from one lab unless deliberately overridden.
         "cross_family_judging": True,
+        "note": _note(),
     }
     if admin:
         # One run's provenance: the writer and the corpus are the anchor's,

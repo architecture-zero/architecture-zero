@@ -39,6 +39,9 @@ interface TrustData {
   corpus_fingerprint_short?: string | null
   judged_fingerprint_short?: string | null
   cross_family_judging?: boolean
+  // The operator's one line (2026-12-12): set by hand, shown apart from the
+  // derived numbers; null when unset.
+  note?: string | null
 }
 
 // The runs a page draws from, each named by its day and its corpus: the
@@ -187,6 +190,11 @@ export default function TrustPanel() {
           to. Answers are written by one AI company&apos;s model and graded by
           a different company&apos;s model, so the system never grades itself.
         </p>
+        {data?.note && (
+          <p data-testid="trust-note" className="text-slate-300 text-sm mb-8 max-w-2xl border-l-2 border-slate-600 pl-3">
+            {data.note}
+          </p>
+        )}
 
         {error && (
           <p className="text-red-400 text-sm">

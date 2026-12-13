@@ -17,6 +17,8 @@ known NOT to be a setting:
   rotation changes nothing here and no secret feeds a value that lands in
   exportable eval rows; the peer list is a row;
 - minus the rows the app writes as STATE rather than settings (below);
+- minus the rows that change what a page SAYS and nothing an answer reads
+  (below: the trust panel's note);
 - the run's own options (writer, retrieval on or off, results kept, retrieval
   only, peers asked).
 
@@ -40,12 +42,24 @@ _STATE_KEYS = frozenset({
     "setup_wizard_state",
 })
 
+# Rows an operator writes for a page to show, read by no answer path
+# (2026-12-12: the trust panel's dated note, app/trust_panel.py). Stamping one
+# would end a band over a sentence: the note says the stack changed, and the
+# runs on either side of writing it measured the same system.
+_DISPLAY_KEYS = frozenset({
+    "trust_panel_note",
+})
+
 # One per process: two runs on either side of a restart never share it.
 _BOOT = uuid.uuid4().hex
 
 
 def is_state_key(key: str) -> bool:
     return key in _STATE_KEYS or key.startswith(_STATE_PREFIXES)
+
+
+def is_display_key(key: str) -> bool:
+    return key in _DISPLAY_KEYS
 
 
 def run_setup_stamp(options: dict) -> str:
@@ -56,7 +70,7 @@ def run_setup_stamp(options: dict) -> str:
     from app.config import get_all_config, is_secret_config_key
     settings = {}
     for k, v in get_all_config().items():
-        if is_state_key(k):
+        if is_state_key(k) or is_display_key(k):
             continue
         settings[k] = bool(v and v.strip()) if is_secret_config_key(k) else v
     payload = {"build": current_sha(), "boot": _BOOT,

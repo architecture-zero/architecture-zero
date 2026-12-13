@@ -202,7 +202,11 @@ def test_no_complete_runs_reports_unavailable(client):
                         faithfulness=1, freshness=1, retrieval_hit=1, holdout=0))
 
     out = tp.derive_trust_panel()
-    assert out == {"available": False, "reason": "no complete measured runs yet"}
+    # `note` is the operator's line (2026-12-12, tests/test_trust_note.py),
+    # carried on the empty page too; unset here.
+    assert out == {"available": False, "reason": "no complete measured runs yet",
+                   "note": out["note"]}
+    assert set(out) == {"available", "reason", "note"}
 
 
 def test_the_retrieval_tile_names_the_rows_behind_its_rate(client):
