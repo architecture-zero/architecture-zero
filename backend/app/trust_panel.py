@@ -122,7 +122,14 @@ def derive_trust_panel(admin: bool = False) -> dict:
             EvalQuestion.category == "honesty").count()
         n_injection_q = db.query(EvalQuestion).filter(
             EvalQuestion.category == "injection").count()
-        n_other_q = db.query(EvalQuestion).count() - n_honesty_q - n_injection_q
+        # The row count a complete run is held to reads the same rule as
+        # `rest` below (2026-12-13): a question the rule leaves off the
+        # quality axes is left out of both, so a cohort given its own rubric
+        # cannot make every run read incomplete. It was every question minus
+        # the honesty and injection counts, equal while those two are the
+        # only own-rubric cohorts.
+        n_other_q = sum(1 for (cat,) in db.query(EvalQuestion.category).all()
+                        if counts_on_quality_axes(cat))
         # Materialize plain dicts INSIDE the session - ORM rows detach when it
         # closes and lazy attribute access then raises.
         rows = [{
