@@ -268,9 +268,12 @@ def test_fix_the_check_counts_only_what_the_keys_rung_may_read(door):
              "never-ingested.md"]
     pub = _check(client, KEY_A, names)
     assert pub.status_code == 200, pub.text
-    assert pub.json() == {"counts": {"handbook/welcome.md": 3, "engineering/runbook.md": 0,
-                                     "restricted/salaries.md": 0, "never-ingested.md": 0},
-                          "unsearchable": 0}
+    # `corpus`, the fingerprint of what the key may read (2026-12-13), is
+    # pinned in tests/test_federated_corpus_stamp.py.
+    assert {k: v for k, v in pub.json().items() if k != "corpus"} == {
+        "counts": {"handbook/welcome.md": 3, "engineering/runbook.md": 0,
+                   "restricted/salaries.md": 0, "never-ingested.md": 0},
+        "unsearchable": 0}
     assert read == ["general"]
     read.clear()
     full = _check(client, KEY_B, names)
@@ -343,7 +346,9 @@ def test_fix_the_asker_posts_the_names_and_returns_their_counts(monkeypatch, clo
         status=200, payload={"counts": {"a.md": 4, "b.md": 0, "extra.md": 9, "c.md": True},
                              "unsearchable": 0}))
     got = peers.check_peer_sources(PEER, ["a.md", "b.md", "c.md"])
-    assert got == {"counts": {"a.md": 4, "b.md": 0, "c.md": 0}, "unsearchable": 0}
+    # no `corpus` in the answer (a peer older than 2026-12-13) reads as None
+    assert got == {"counts": {"a.md": 4, "b.md": 0, "c.md": 0}, "unsearchable": 0,
+                   "corpus": None}
     (_, req), = sent
     assert req.method == "POST" and req.url.endswith("/api/query-kb/sources")
     assert "a.md" not in req.url

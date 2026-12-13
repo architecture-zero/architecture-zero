@@ -1797,6 +1797,20 @@ def corpus_fingerprint() -> str:
         sources = list_sources()
     except Exception as e:  # a stamp is diagnostic; it must never fail a run
         return f"unavailable:{type(e).__name__}"
+    return fingerprint_of(sources)
+
+
+# The composed shape of a corpus fingerprint, read back where one is combined
+# with another (the eval's stamp across the peers a run asks). A value of any
+# other shape is not a fingerprint, whatever it says.
+FINGERPRINT_SHAPE = re.compile(r"^src=([0-9]{1,9});chunks=([0-9]{1,12});sha=([0-9a-f]{12})$")
+
+
+def fingerprint_of(sources: list[dict]) -> str:
+    """The fingerprint of one source listing ([{source, department, count}]):
+    corpus_fingerprint() over this instance's whole store, and the peer
+    door's source check over exactly what the asking key may read
+    (2026-12-13). One function, so both sides hash the same way."""
     triples = sorted((s["source"], s["department"], s["count"]) for s in sources)
     chunks = sum(t[2] for t in triples)
     digest = hashlib.sha256(

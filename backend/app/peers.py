@@ -6,6 +6,7 @@ worst case. The breaker skips a peer after _CB_THRESHOLD consecutive
 failures and retries it after _CB_BACKOFF_SECONDS - failures degrade to
 "that peer contributes nothing", never to a hung chat.
 """
+import hashlib
 import ipaddress
 import json
 import logging
@@ -626,8 +627,10 @@ def check_peer_sources(peer: dict, names: list[str],
     """Ask a peer how many chunks it holds for each of `names`, read from what
     this instance's key may query there (its door's /api/query-kb/sources),
     and how many of those collections refuse a search. Returns
-    {"counts": {name: int}, "unsearchable": int}, the counts for exactly the
-    names asked.
+    {"counts": {name: int}, "unsearchable": int, "corpus": str | None}, the
+    counts for exactly the names asked; `corpus` is the fingerprint of what
+    the key may read there (2026-12-13), None when the peer sends none (it
+    predates it) or sends one of any other shape.
 
     For the eval script's pre-flight, which must not count a run whose
     expected sources it cannot see: every failure RAISES PeerSourceCheckFailed
@@ -681,7 +684,11 @@ def check_peer_sources(peer: dict, names: list[str],
         for n in names:
             c = counts.get(n, 0)
             got[n] = c if isinstance(c, int) and not isinstance(c, bool) and c > 0 else 0
-        return {"counts": got, "unsearchable": unsearchable}
+        from app.database import FINGERPRINT_SHAPE
+        corpus = body.get("corpus")
+        corpus = (corpus if isinstance(corpus, str) and FINGERPRINT_SHAPE.match(corpus)
+                  else None)
+        return {"counts": got, "unsearchable": unsearchable, "corpus": corpus}
     except PeerSourceCheckFailed:
         raise
     except _req.exceptions.Timeout:
@@ -695,3 +702,50 @@ def check_peer_sources(peer: dict, names: list[str],
     finally:
         if resp is not None:
             _release(resp)
+
+
+def federated_corpus_fingerprint(local_fp: str, peers: list[dict]) -> str:
+    """The corpus stamp of a run whose answer pass asks `peers` (2026-12-13):
+    this instance's fingerprint folded together with each peer's, as its
+    source check reports it for this instance's key.
+
+    Why: on an instance whose departments live in its peers, the run's stamp
+    read this store alone, so a peer's corpus could change while two runs
+    read as one corpus and banded together. Now any peer's change moves it.
+
+    The shape stays the one every reader parses (src=N;chunks=N;sha=hex):
+    the counts are the sums, the digest is over this instance's digest and
+    each peer's, by peer id in a sorted order. A run that cannot say what a
+    peer held is a run that cannot identify its corpus, and it must not look
+    like one that can: a peer that cannot be asked, or that reports no
+    fingerprint (an older version), makes the stamp "unavailable:<why>",
+    and so does a local stamp that is already unavailable. Never raises -
+    the stamp is diagnostic, it never fails a run. The peer is named in
+    this log only, with the reason; never a URL."""
+    from app.database import FINGERPRINT_SHAPE
+    if not peers:
+        return local_fp
+    m = FINGERPRINT_SHAPE.match(local_fp or "")
+    if not m:
+        return local_fp
+    src, chunks = int(m.group(1)), int(m.group(2))
+    parts = []
+    for p in sorted(peers, key=lambda p: str(p.get("id") or p.get("name") or "")):
+        pid = str(p.get("id") or p.get("name") or "a peer")
+        try:
+            fp = check_peer_sources(p, [])["corpus"]
+        except Exception as e:
+            reason = str(e)[:200] if isinstance(e, PeerSourceCheckFailed) else type(e).__name__
+            log.warning("eval corpus stamp: peer %s could not be read: %s", pid, reason)
+            return "unavailable:PeerSourceCheckFailed"
+        pm = FINGERPRINT_SHAPE.match(fp or "")
+        if not pm:
+            log.warning("eval corpus stamp: peer %s reports no corpus fingerprint "
+                        "(a version older than 2026-12-13)", pid)
+            return "unavailable:PeerCorpusUnreported"
+        src += int(pm.group(1))
+        chunks += int(pm.group(2))
+        parts.append([pid, pm.group(3)])
+    digest = hashlib.sha256(json.dumps([m.group(3), parts], separators=(",", ":"))
+                            .encode("utf-8")).hexdigest()[:12]
+    return f"src={src};chunks={chunks};sha={digest}"

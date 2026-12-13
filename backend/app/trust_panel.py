@@ -255,8 +255,12 @@ def derive_trust_panel(admin: bool = False) -> dict:
                  and c["setup"] is not None
                  and c["n_rest"] == anchor["n_rest"]]
     # Degenerate but honest fallback: if the anchor run itself is unstamped
-    # (pre-stamp history), band it alone rather than with unknowns.
-    if anchor["instrument"] is None or anchor["setup"] is None:
+    # (pre-stamp history), band it alone rather than with unknowns. A corpus
+    # stamp with no digest is unknown too (2026-12-13): "unavailable:" when
+    # the store, or a peer a run asked, could not say what it held. Two such
+    # runs are not one corpus, whatever their stamps' words.
+    if (anchor["instrument"] is None or anchor["setup"] is None
+            or _short_fp(anchor["corpus"]) is None):
         band_runs = [anchor]
 
     def _band(axis: str, counted: bool = True) -> dict | None:

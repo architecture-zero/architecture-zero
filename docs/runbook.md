@@ -422,7 +422,10 @@ Since v0.1.x, for a script or a client of your own:
   that key may already query (the global knowledge base and the departments
   at its rung), with the number of those collections that refuse a search.
   It lists nothing the asker did not name, returns no text and no
-  department names, and logs no names.
+  department names, and logs no names. Since 2026-12-13 it also answers
+  `corpus`, the fingerprint of what that key may read (two counts and a
+  digest, no names): a run that asks the peers folds each enabled peer's
+  into its corpus stamp, so a peer's corpus that changed moves the stamp.
 - A guest's `use_peers` no longer decides anything (2026-11-20). At the
   shipped `PEER_CONSUME_MIN_LEVEL` (1) a guest asking for peers is refused
   them, as before. Where an operator lowered it to 0, a guest used to ask

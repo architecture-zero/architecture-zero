@@ -89,6 +89,13 @@ its chunk count leaves the fingerprint identical, so those two runs still
 band together. Making a content edit visible to banding is named on the
 ROADMAP as work still ahead.
 
+A run that asks its peers measures their stores too, so its stamp covers
+them (2026-12-13): each enabled peer reports the fingerprint of what this
+instance's key may read there, and the run folds them into one stamp of the
+same shape. A peer that cannot be asked, or is too old to report one, makes
+the stamp read "unavailable", and the trust panel never bands a run whose
+corpus could not be identified: two unknowns are not one corpus.
+
 ## Noise bands: when is a change real?
 
 Repeat an identical-configuration answer run and the score moves anyway -

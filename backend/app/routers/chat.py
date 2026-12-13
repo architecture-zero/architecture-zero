@@ -38,7 +38,7 @@ from app.audit import log_audit_entry
 from az_core.closing_stream import ClosingStreamingResponse
 from app.config import get_config, get_system_prompt
 from app.database import (query_similar, list_departments, list_sources, HELP_DEPARTMENT,
-                          RetrievalUnavailable, departments_unsearchable)
+                          RetrievalUnavailable, departments_unsearchable, fingerprint_of)
 from app.history import (save_message, load_history,
                          delete_tail_messages, upsert_session_meta,
                          get_session_meta, delete_session_meta)
@@ -381,7 +381,9 @@ class PeerSourceCheck(BaseModel):
 def peer_source_check(req: Request, body: PeerSourceCheck):
     """Answer the asking instance's eval pre-flight: for each source name it
     sends, how many chunks this instance holds that match it, and how many
-    of the collections this key may read refuse a search (2026-12-12).
+    of the collections this key may read refuse a search (2026-12-12); and
+    the fingerprint of what this key may read, for the asker's run stamp
+    (2026-12-13).
 
     WHY: an instance whose departments live in its peers' stores runs its
     answer pass through this door, so its pre-flight, which checks that every
@@ -398,6 +400,13 @@ def peer_source_check(req: Request, body: PeerSourceCheck):
     returns no text, no paths and no department names: a key that may read
     these documents already sees their source names on every piece it is
     served, and this answers no more than that. The names are never logged.
+
+    THE FINGERPRINT (`corpus`, 2026-12-13) is database.fingerprint_of over
+    the same listing: how many sources and chunks this key may read and a
+    12-hex digest of them, so an asker whose answer pass reads this store
+    can stamp its run with what it measured - a peer's corpus that changed
+    must not leave two runs reading as one corpus. Two counts and a hash of
+    what the key can already query; no name, text or department in it.
 
     The gate is the same as the read's: the peer-key middleware
     (auth.PEER_DOOR_PATHS), the scope and key-id stamp, the per-key count -
@@ -421,7 +430,7 @@ def peer_source_check(req: Request, body: PeerSourceCheck):
               for n in names}
     log("peer_sources_checked", scope=scope, scope_level=level, asked=len(names),
         found=sum(1 for c in counts.values() if c), unsearchable=unsearchable)
-    return {"counts": counts, "unsearchable": unsearchable}
+    return {"counts": counts, "unsearchable": unsearchable, "corpus": fingerprint_of(held)}
 
 
 # The history routes ask for the scope the taxonomy names for them (AZ-03,

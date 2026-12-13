@@ -508,8 +508,17 @@ def _run_eval_job(run_id: str, run_at: str, questions: list, model: str,
         # rather than per row so every row of a run carries the same value: a
         # corpus that shifts mid-run (the watcher re-ingests on file change) must
         # not produce rows that disagree about what they measured.
+        # A run that asks the peers measures their stores too (2026-12-13):
+        # each enabled peer's fingerprint, as its door reports it for this
+        # instance's key, is folded in, so a peer's corpus that changed moves
+        # the stamp (peers.federated_corpus_fingerprint; "unavailable:" when a
+        # peer cannot say). Every enabled peer, the most any question asks.
         from app.database import corpus_fingerprint
         corpus_fp = corpus_fingerprint()
+        if use_peers:
+            from app.peers import federated_corpus_fingerprint, get_peers
+            corpus_fp = federated_corpus_fingerprint(
+                corpus_fp, [p for p in get_peers() if p.get("enabled")])
         log("eval_corpus_stamp", run_id=run_id, corpus_fingerprint=corpus_fp)
         # Stamp the JUDGE INSTRUMENT once per run (None on retrieval-only runs -
         # nothing was judged). The trust panel bands only within one instrument
