@@ -158,6 +158,69 @@ def check_auth_rate_limit(client_ip: str, scope: str = "login") -> None:
                     "Try again later."))
 
 
+# -- The peer door's read limit, per KEY --------------------------------------
+# /api/query-kb (and its source check, /api/query-kb/sources) serves keyed
+# peers when ECO_EXPOSE_KB is on. Every read is an embed and a search on this
+# box, and nothing bounded how OFTEN a key could read: an asking instance that
+# opens its own peer lane to visitors passes their load through to this door,
+# bounded only by that instance's caps, which this one does not own and cannot
+# see. Now each key may read PEER_READ_MAX_REQUESTS times in a sliding
+# PEER_READ_WINDOW, and past that the read is answered 429, which every asker
+# in this codebase reads as a failure (raise_for_status in query_peer_kb): its
+# turn goes on without this peer, there is no retry (only a 405 has one), and
+# repeated failures open its breaker for this peer alone, for its backoff.
+#
+# Counted by the KEY, never the address: a peer is one server, so all of an
+# asking instance's visitors arrive from its one address, and the key is what
+# this door admits. The store keeps the key's id (auth.peer_key_id, a digest),
+# never the key.
+#
+# The default sits well above what an asking instance's own caps should let
+# through, so it is met by a key that is misbehaving or in the wrong hands,
+# and then it is the bound. An asker cannot tell its visitors' reads from its
+# members' (one key carries both), which is why the asker's caps must bind
+# first.
+#
+# Always on, like the throttles above and for their reason; there is no
+# unbounded setting. A limit of 0 serves no read (the safe reading). In the
+# database (app/state_store.py) like the auth throttles: restart-proof, one
+# node's bound. (Ported 2026-12-12 from the derived instance that had it since
+# 2026-11-20: the core served the door with no bound until then.)
+PEER_READ_MAX_REQUESTS = env_int("PEER_READ_MAX_REQUESTS", "120")
+PEER_READ_WINDOW       = env_int("PEER_READ_WINDOW", "60")   # seconds
+
+# What a read answers when its count could not be taken: the door's own
+# outage words (routers/chat.py), which name nothing internal.
+_PEER_READ_UNAVAILABLE = "This instance's knowledge base is unavailable right now."
+
+
+def check_peer_read_rate_limit(key_id: str, scope: str) -> None:
+    """Count one read for the peer key whose id is `key_id`, or refuse it:
+    429 past the limit, 503 when the count cannot be taken - fail closed, no
+    count no read. The door calls it before anything is searched, for every
+    keyed request, an empty question included: the bound is on what a key
+    sends. Refusals are logged with the key's id and scope, never the key."""
+    window = max(PEER_READ_WINDOW, 1)
+    limit = max(PEER_READ_MAX_REQUESTS, 0)
+    try:
+        _, allowed = state_store.bump_window(f"peer_read:{key_id}", window, limit)
+    except Exception as e:
+        from app.logger import log_error
+        log_error("peer_read_count_failed", scope=scope,
+                  error=f"{type(e).__name__}: {e}"[:300])
+        raise HTTPException(status_code=503, detail=_PEER_READ_UNAVAILABLE)
+    if not allowed:
+        from app.logger import log
+        from app.metrics import increment
+        log("peer_read_rate_limited", key_id=key_id, scope=scope,
+            limit=limit, window_seconds=window)
+        increment("peer_read_rate_limited_total")
+        raise HTTPException(
+            status_code=429,
+            detail=(f"Too many reads with this peer key: max {limit} per {window}s. "
+                    "Try again later."))
+
+
 def check_setup_rate_limit(client_ip: str) -> None:
     """Bound attempts against the first-owner claim endpoint. Always on.
 

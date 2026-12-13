@@ -40,7 +40,11 @@ LEVELS = {"general": GUEST_LEVEL, "engineering": ADMIN_LEVEL,
 
 
 def _req(scope):
-    return types.SimpleNamespace(state=types.SimpleNamespace(peer_scope=scope))
+    # The middleware's stamp is the scope AND the key's id together (2026-12-12,
+    # the per-key read limit): a request with one and not the other did not
+    # come through the gate.
+    return types.SimpleNamespace(state=types.SimpleNamespace(peer_scope=scope,
+                                                             peer_key_id="k-" + str(scope)))
 
 
 def _served_departments(scope):

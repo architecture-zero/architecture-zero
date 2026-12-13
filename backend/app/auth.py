@@ -6,6 +6,7 @@ sweeps the route table to keep that true - so authorization holds even with
 ENABLE_AUTH=false (the test suite's own mode, and the reason a
 middleware-only gate is invisible to tests).
 """
+import hashlib
 import hmac
 import os
 
@@ -65,6 +66,21 @@ def _load_peer_key_scopes() -> dict:
 
 
 PEER_KEY_SCOPES = _load_peer_key_scopes()
+
+# The peer door's paths: the read itself and the source check the eval's
+# pre-flight asks (2026-12-12). One gate for both, the X-Peer-Key check below;
+# a path is in this set by its exact router string, never a prefix.
+PEER_DOOR_PATHS = frozenset({"/api/query-kb", "/api/query-kb/sources"})
+
+
+def peer_key_id(key: str) -> str:
+    """The id a peer key's reads are counted under at the door (2026-12-12,
+    security.check_peer_read_rate_limit): 64 bits of SHA-256 over the key,
+    never the key. The store keeps the id and the refusal's log line names
+    it, so neither holds the secret: a peer key is a random token, and the
+    id cannot be turned back into it. An operator matches a logged id to its
+    PEER_KEYS entry by computing this over each key."""
+    return hashlib.sha256(("peer-key:" + key).encode("utf-8")).hexdigest()[:16]
 
 # Paths the middleware never gates. Deliberately SHORT: only auth bootstrap
 # (no token exists yet), liveness and build identity, the guest-gated chat
@@ -160,11 +176,15 @@ class AuthMiddleware(BaseHTTPMiddleware):
         path = request.scope.get("path", "")
         # Peer KB gate - enforced regardless of ENABLE_AUTH, so a dev
         # instance with auth off still cannot leak its KB to an unkeyed peer.
-        if ECO_EXPOSE_KB and path == "/api/query-kb":
+        if ECO_EXPOSE_KB and path in PEER_DOOR_PATHS:
             peer_key = request.headers.get("X-Peer-Key", "")
             scope = PEER_KEY_SCOPES.get(peer_key) if peer_key else None
             if scope:
                 request.state.peer_scope = scope
+                # The key's id beside its scope (2026-12-12): what the door's
+                # per-key read limit counts under. The key itself goes no
+                # further than this check.
+                request.state.peer_key_id = peer_key_id(peer_key)
                 return await call_next(request)
             return JSONResponse(status_code=401, content={"detail": "Invalid peer key"})
 

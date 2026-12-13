@@ -274,16 +274,59 @@ def fetch_questions():
 # at the pre-flight, for as long as its questions stay in the set.
 
 
+def _enabled_peers() -> list[dict]:
+    """The peers the answer pass asks: every enabled one (eval_runner's peer
+    lane reads the same list)."""
+    from app.peers import get_peers
+    return [p for p in get_peers() if p.get("enabled")]
+
+
+def _peer_preflight(needles: list[str]) -> tuple[dict, list[str]]:
+    """Ask each enabled peer for `needles` (the expected sources this
+    instance's own store lacks) and for its search health (2026-12-12).
+
+    The answer pass asks the enabled peers, so a source a peer holds IS
+    visible to the run, and a peer whose store cannot search would leave the
+    run silently without it. Returns ({needle: (chunks, peer name)}, problems):
+    a problem is a peer that could not be asked, with its reason, or one
+    whose collections refuse a search. Any problem fails the pre-flight - a
+    peer the run depends on that cannot be read is a run whose numbers do not
+    count. Peers are asked in their listed order; the first that holds a
+    needle is named for it."""
+    from app.peers import PeerSourceCheckFailed, check_peer_sources
+    found: dict = {}
+    problems: list[str] = []
+    for p in _enabled_peers():
+        name = p.get("name") or p.get("id") or "a peer"
+        try:
+            got = check_peer_sources(p, needles)
+        except PeerSourceCheckFailed as e:
+            problems.append(f"peer {name}: {e}")
+            continue
+        if got["unsearchable"]:
+            problems.append(f"peer {name}: {got['unsearchable']} collection(s) refuse a search")
+        for nd, c in got["counts"].items():
+            if c and nd not in found:
+                found[nd] = (c, name)
+    return found, problems
+
+
 def preflight(questions) -> bool:
     """Verify every expected source is visible to THIS process's vector
-    store handle. Prints the marker-source chunk counts; returns False if anything
+    store handle, or to an enabled peer the answer pass asks (2026-12-12).
+    Prints the marker-source chunk counts; returns False if anything
     expected is invisible (then the run's numbers must not be trusted) -
     unless the owner retired it (RETIRED_SOURCES), which is printed with its
-    ruling."""
+    ruling - or if a peer the run asks cannot be read or cannot search.
+
+    Until 2026-12-12 it read this instance's store alone, so an instance
+    whose departments live in its peers' stores could never pass it while
+    its answer pass asked those peers."""
     sources = list_sources()  # all collections, [{source, count, department}]
     print(f"\n=== PRE-FLIGHT: corpus visibility from THIS process "
           f"({len(sources)} sources) ===")
     missing = []
+    not_here = []
     seen_needles = set()
     for q in questions:
         for nd in _needles(q.expected_source or ""):
@@ -299,16 +342,38 @@ def preflight(questions) -> bool:
             if hits and nd in RETIRED_SOURCES:
                 print(f"  WARNING {nd} is listed as RETIRED but is in the corpus "
                       f"again - take it out of RETIRED_SOURCES")
-            print(f"  {'OK ' if hits else 'MISSING'} {nd:<44} "
-                  f"chunks={total:<5} depts={depts}")
-            if not hits:
-                missing.append(nd)
+            if hits:
+                print(f"  OK  {nd:<44} chunks={total:<5} depts={depts}")
+            else:
+                not_here.append(nd)
+    peers = _enabled_peers()
+    if peers:
+        print(f"=== PRE-FLIGHT: the {len(peers)} enabled peer(s) the answer pass asks "
+              f"({len(not_here)} expected source(s) not in this store) ===")
+        found, problems = _peer_preflight(not_here)
+    else:
+        found, problems = {}, []
+    for nd in not_here:
+        if nd in found:
+            c, name = found[nd]
+            print(f"  OK  {nd:<44} chunks={c:<5} peer={name}")
+        else:
+            print(f"  MISSING {nd:<44} chunks=0     depts=-")
+            missing.append(nd)
+    for pr in problems:
+        print(f"  PEER    {pr}")
+    if problems:
+        print(f"\nPRE-FLIGHT FAILED: {len(problems)} peer(s) the answer pass asks could not "
+              f"be read or cannot search. The run would go on without them silently, so "
+              f"its numbers would NOT count. Aborting.")
+        return False
     if missing:
         print(f"\nPRE-FLIGHT FAILED: {len(missing)} expected source(s) invisible "
               f"to this process: {missing}")
         print("Numbers from this run would NOT count. Aborting.")
         return False
-    print("pre-flight clean: every expected source is visible.")
+    print("pre-flight clean: every expected source is visible"
+          + (", here or in an enabled peer." if peers else "."))
 
     # KNN HEALTH PROBE. The visibility check above is col.get, and a get can
     # answer while a search cannot: on the embedded store of 2026-08 a
@@ -509,6 +574,15 @@ def run_cohort(questions, top_k, misses_only, label="", stamp=False):
               f"({state['error']}). A run now would silently measure the fallback.")
         return None
 
+    # THIS PASS READS THIS INSTANCE'S STORE ALONE (said since 2026-12-12):
+    # app.rerank.retrieve never asks a peer, while the answer pass does. On an
+    # instance whose departments live in its peers it measures the hub, not
+    # the product, so it says so before its RUN section.
+    n_peers = len(_enabled_peers())
+    if n_peers:
+        print(f"\nNOTE: this retrieval pass reads this instance's own store alone; the "
+              f"answer pass also asks {n_peers} enabled peer(s), so an expected source only "
+              f"a peer holds scores as a miss here.")
     print(f"\n=== RUN{' ' + label if label else ''}: {len(questions)} questions, "
           f"top_k={top_k}, retrieval={tag}, pause={PAUSE}s ===", flush=True)
 

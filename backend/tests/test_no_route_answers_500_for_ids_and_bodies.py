@@ -509,6 +509,9 @@ _NUMBERS_AND_LOOSE = {
     ("POST", "/api/query-kb", "n"):
         "the peer door's n, answered with the bound and never stored: "
         "test_peer_query_by_post.py drives it past the range",
+    ("POST", "/api/query-kb/sources", "sources"):
+        "the pre-flight's source check: a list of names, bounded in length and per name "
+        "(422 past either), never stored: test_peer_door_limit_and_sources.py drives both",
 }
 
 # Routes whose body is neither a schema nor a plain object.
@@ -796,7 +799,8 @@ def test_a_peers_n_at_the_kb_door_is_answered_with_the_bound(client, monkeypatch
     monkeypatch.setattr(chat_router, "query_similar",
                         lambda q, n_results, department=None: asked.append(n_results) or [])
     monkeypatch.setattr(chat_router, "list_departments", lambda: [])
-    stamped = SimpleNamespace(state=SimpleNamespace(peer_scope="public"))
+    stamped = SimpleNamespace(state=SimpleNamespace(peer_scope="public",
+                                                    peer_key_id="k-public"))
     for n in (8, 20, 21, 10 ** 6, 2 ** 70, 0, -5):
         assert chat_router.query_kb_for_peer(stamped, "probe", n) == {"results": []}
     assert asked == [8, 20, 20, 20, 20, 1, 1], asked

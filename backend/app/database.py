@@ -1704,6 +1704,38 @@ def list_sources(department: str | None = None) -> list[dict]:
     ]
 
 
+def departments_unsearchable(departments: list[str]) -> list[str]:
+    """The departments among `departments` whose collection holds chunks and
+    still refuses a search (2026-12-12, for the peer door's source check).
+
+    A get can answer while a search cannot (the vector extension gone, a
+    vector of another width), so visibility is not retrievability: each
+    non-empty collection is asked an actual search, with one of its own stored
+    embeddings so the probe cannot fail on dimension - the eval script's knn
+    probe, for the collections a peer key may read. A collection that does not
+    exist yet, or holds nothing, has nothing to search and is not counted."""
+    broken = []
+    for d in departments:
+        col = _existing_collection(d)
+        if col is None:
+            continue
+        try:
+            n = col.count()
+            if not n:
+                continue
+            got = col.get(limit=1, include=["embeddings"])
+            # Never `or` on this: embeddings may come back as an array, and
+            # bool() of one raises (the script's probe's first live run).
+            embs = got.get("embeddings")
+            emb = list(embs[0]) if embs is not None and len(embs) else [0.0] * 768
+            col.query(query_embeddings=[emb], n_results=min(5, n))
+        except Exception as e:
+            log.warning("collection for department %r refuses a search: %s", d,
+                        f"{type(e).__name__}: {e}"[:300])
+            broken.append(d)
+    return broken
+
+
 def list_file_sources() -> list[dict]:
     """Every indexed source with its chunk count AND how many of those chunks
     the file sync wrote (metadata from_file="true", stamped by

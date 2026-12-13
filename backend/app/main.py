@@ -175,6 +175,7 @@ app.add_middleware(
         "/api/ingest": env_int("MAX_UPLOAD_MB", "50") * 1024 * 1024,   # the JSON text-ingest door
         # the peer door: a narrower figure (PEER_DOOR_BODY_BYTES above)
         "/api/query-kb": PEER_DOOR_BODY_BYTES,
+        "/api/query-kb/sources": PEER_DOOR_BODY_BYTES,   # the pre-flight's source check
     },
     # A path with a wider figure is a door, and a door asks its route's own
     # question on the headers, with nothing read - whatever ENABLE_AUTH says,

@@ -267,7 +267,8 @@ def test_the_peer_serve_route_answers_unavailable_when_the_index_is_down(monkeyp
     from fastapi import HTTPException
     from app.routers.chat import query_kb_for_peer
     _collections(monkeypatch, _Sick("knowledge_base"))
-    req = types.SimpleNamespace(state=types.SimpleNamespace(peer_scope="public"))
+    req = types.SimpleNamespace(state=types.SimpleNamespace(peer_scope="public",
+                                                            peer_key_id="k-public"))
     with patch("app.routers.chat.list_departments", return_value=["general"]):
         with pytest.raises(HTTPException) as exc:
             query_kb_for_peer(req, q="anything", n=8)

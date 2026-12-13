@@ -434,7 +434,8 @@ def test_control_the_peer_door_answers_without_the_stamp(monkeypatch):
     removed."""
     from app.routers.chat import query_kb_for_peer
     _store(monkeypatch)
-    req = types.SimpleNamespace(state=types.SimpleNamespace(peer_scope="owner"))
+    req = types.SimpleNamespace(state=types.SimpleNamespace(peer_scope="owner",
+                                                            peer_key_id="k-owner"))
     body = query_kb_for_peer(req, q="text", n=8)
     assert {p["text"] for p in body["results"]} == {r[1] for r in PUBLIC_ROWS + DEPT_ROWS}
     for piece in body["results"]:

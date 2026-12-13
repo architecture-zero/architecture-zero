@@ -50,10 +50,13 @@ def test_the_ceiling_is_wired_with_its_document_doors():
     m = _installed()
     assert m.kwargs["default_limit"] == MAX_JSON_BODY_BYTES
     per_path = m.kwargs["per_path"]
-    # Exactly these three, so another entry has to be added on purpose: the two
-    # document doors, and the peer door's narrower ceiling (2026-11-16).
-    assert set(per_path) == {"/api/ingest", "/api/ingest/upload", "/api/query-kb"}
+    # Exactly these four, so another entry has to be added on purpose: the two
+    # document doors, and the peer door's narrower ceiling (2026-11-16) on its
+    # read and its source check (2026-12-12).
+    assert set(per_path) == {"/api/ingest", "/api/ingest/upload", "/api/query-kb",
+                             "/api/query-kb/sources"}
     assert per_path["/api/query-kb"] == 64 * 1024 < MAX_JSON_BODY_BYTES
+    assert per_path["/api/query-kb/sources"] == per_path["/api/query-kb"]
     assert set(_doors()) == {"/api/ingest", "/api/ingest/upload"}
     assert per_path["/api/ingest"] == MAX_UPLOAD_MB * 1024 * 1024      # the JSON text-ingest door
     assert per_path["/api/ingest/upload"] == (MAX_UPLOAD_MB + 1) * 1024 * 1024

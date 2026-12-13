@@ -26,8 +26,8 @@ import ipaddress
 from contextlib import closing
 from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from typing import Literal
-from pydantic import BaseModel
+from typing import Annotated, Literal
+from pydantic import BaseModel, Field, StringConstraints
 from starlette.background import BackgroundTask
 import anyio.to_thread  # binds anyio too: chat() runs its gates on a worker
 
@@ -37,8 +37,8 @@ from app.agent import (get_active_tools, execute_tool, TurnToolBudget,
 from app.audit import log_audit_entry
 from az_core.closing_stream import ClosingStreamingResponse
 from app.config import get_config, get_system_prompt
-from app.database import (query_similar, list_departments, HELP_DEPARTMENT,
-                          RetrievalUnavailable)
+from app.database import (query_similar, list_departments, list_sources, HELP_DEPARTMENT,
+                          RetrievalUnavailable, departments_unsearchable)
 from app.history import (save_message, load_history,
                          delete_tail_messages, upsert_session_meta,
                          get_session_meta, delete_session_meta)
@@ -51,7 +51,8 @@ from app.providers import (stream_chat_events, non_stream_tool_call, supports_to
                            _provider_for_model, offered_providers,
                            bounded_window_tokens)
 from app.security import (check_rate_limit, check_injection, client_ip_from_request,
-                          check_daily_guest_budget, guest_peer_lookup_refusal)
+                          check_daily_guest_budget, guest_peer_lookup_refusal,
+                          check_peer_read_rate_limit)
 from az_core import turn_guard
 from app.runtime_config import (_config_or_default, DEFAULT_MODEL, RAG_ONLY_MODE,
                                 RAG_SIMILARITY_THRESHOLD,
@@ -253,6 +254,34 @@ def _query_kb_max_results() -> int:
     return max(1, min(20, RERANK_FETCH))
 
 
+def _peer_door_admit(req: Request) -> tuple[str, int]:
+    """Admit one keyed request at the peer door, or refuse it: the scope and
+    its rung, after the read is counted. The middleware stamps the scope and
+    the key's id together (auth.PEER_DOOR_PATHS); a request carrying one
+    without the other did not come through the gate, and is refused like
+    one with neither - 403, before anything is counted or read. Then the
+    read is counted per key (security.check_peer_read_rate_limit, 2026-12-12):
+    429 past the limit, 503 when the count cannot be taken."""
+    from app.permissions import peer_scope_level
+    scope = getattr(req.state, "peer_scope", None)
+    key_id = getattr(req.state, "peer_key_id", None)
+    level = peer_scope_level(scope)
+    if level is None or key_id is None:
+        raise HTTPException(status_code=403,
+                            detail="Peer KB serving is not enabled on this instance.")
+    check_peer_read_rate_limit(key_id, scope)
+    return scope, level
+
+
+def _peer_departments(level: int) -> list[str]:
+    """The departments a peer scope at `level` may read, past the global
+    collection every scope reads: ONE rule for the read and the source check,
+    so the check can never report what the read would not serve."""
+    from app.rag_config import department_min_level
+    return [d for d in list_departments()
+            if d != "general" and department_min_level(d) <= level]
+
+
 @router.get("/api/query-kb")
 def query_kb_for_peer(req: Request, q: str, n: int = Query(8)):
     """Serve this instance's KB to a federated peer. The gate is the peer-key
@@ -278,17 +307,10 @@ def query_kb_for_peer(req: Request, q: str, n: int = Query(8)):
 
     Chunks return with their trust metadata; the CONSUMING side labels them
     external and re-scans at its own boundary."""
-    from app.permissions import peer_scope_level
-    from app.rag_config import department_min_level
-    scope = getattr(req.state, "peer_scope", None)
-    level = peer_scope_level(scope)
-    if level is None:
-        raise HTTPException(status_code=403,
-                            detail="Peer KB serving is not enabled on this instance.")
+    scope, level = _peer_door_admit(req)
     n = max(1, min(n, _query_kb_max_results()))
     q = clip_peer_query(q)
-    departments = [d for d in list_departments()
-                   if d != "general" and department_min_level(d) <= level]
+    departments = _peer_departments(level)
     try:
         results = query_similar(q, n_results=n, department=departments or None)
     except RetrievalUnavailable as e:
@@ -337,6 +359,69 @@ def query_kb_for_peer_by_post(req: Request, body: PeerQuery):
     askers. The peer-key middleware gates the PATH, so a POST meets the same
     X-Peer-Key check as a GET."""
     return query_kb_for_peer(req, body.q, body.n)
+
+
+# The source check's bounds: names in one check, characters in one name. A
+# check past either is refused (422), never clipped - a clipped check would
+# answer for names the asker did not send, or leave some unanswered while
+# reading as complete.
+PEER_SOURCE_CHECK_MAX = 200
+PEER_SOURCE_NAME_MAX = 300
+
+
+class PeerSourceCheck(BaseModel):
+    """The eval pre-flight's question to a peer (2026-12-12): the expected
+    source names the asking instance's matcher spells, lowercased. A field
+    this door does not know is ignored, not refused."""
+    sources: list[Annotated[str, StringConstraints(max_length=PEER_SOURCE_NAME_MAX)]] = Field(
+        default_factory=list, max_length=PEER_SOURCE_CHECK_MAX)
+
+
+@router.post("/api/query-kb/sources")
+def peer_source_check(req: Request, body: PeerSourceCheck):
+    """Answer the asking instance's eval pre-flight: for each source name it
+    sends, how many chunks this instance holds that match it, and how many
+    of the collections this key may read refuse a search (2026-12-12).
+
+    WHY: an instance whose departments live in its peers' stores runs its
+    answer pass through this door, so its pre-flight, which checks that every
+    expected source is visible before any number counts, could only read its
+    own store and could never pass. This lets it ask.
+
+    WHAT IT READS is exactly what the read above serves this key: the global
+    collection and _peer_departments(level), one rule for both. A department
+    above the key's rung is never opened.
+
+    WHAT IT ANSWERS is a count per name the asker sent, matched by the
+    scorer's own rule (eval_runner._source_matches), and a count of
+    unsearchable collections. It lists nothing the asker did not name, and it
+    returns no text, no paths and no department names: a key that may read
+    these documents already sees their source names on every piece it is
+    served, and this answers no more than that. The names are never logged.
+
+    The gate is the same as the read's: the peer-key middleware
+    (auth.PEER_DOOR_PATHS), the scope and key-id stamp, the per-key count -
+    one check costs one read."""
+    from app.eval_runner import _source_matches
+    scope, level = _peer_door_admit(req)
+    names = [s.strip().lower() for s in body.sources if s and s.strip()]
+    departments = ["general"] + _peer_departments(level)
+    try:
+        held = [s for d in departments for s in list_sources(department=d)]
+        unsearchable = len(departments_unsearchable(departments))
+    except Exception as e:
+        # The store is down, not empty: the read's outage answer, nothing
+        # internal in it; the error, its type first and bounded, to this log.
+        increment("retrieval_unavailable_total")
+        log_error("peer_sources_unavailable", scope=scope,
+                  error=f"{type(e).__name__}: {e}"[:300])
+        raise HTTPException(status_code=503,
+                            detail="This instance's knowledge base is unavailable right now.")
+    counts = {n: sum(s.get("count", 0) for s in held if _source_matches(n, s.get("source", "")))
+              for n in names}
+    log("peer_sources_checked", scope=scope, scope_level=level, asked=len(names),
+        found=sum(1 for c in counts.values() if c), unsearchable=unsearchable)
+    return {"counts": counts, "unsearchable": unsearchable}
 
 
 # The history routes ask for the scope the taxonomy names for them (AZ-03,

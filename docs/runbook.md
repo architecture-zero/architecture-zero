@@ -405,6 +405,24 @@ Since v0.1.x, for a script or a client of your own:
   before it sends and by the door on what it is handed, never refused; on
   that GET the asker holds it to 2,500 bytes, so the URL fits an 8k request
   line. A POST body over 64 KiB is answered 413 before it is read.
+- Each peer key may read the door `PEER_READ_MAX_REQUESTS` times (default
+  120) in a sliding `PEER_READ_WINDOW` (default 60 seconds), counted by a
+  digest of the key, never by address (a peer is one server, so all of an
+  asking instance's visitors arrive from its one address). Past that a read
+  is answered 429, which the asker counts as one failure of that peer; a
+  count the database cannot take is answered 503. Always on: 0 serves no
+  read. Keep it above what your askers' own caps let through, so it binds
+  only on a key that misbehaves or is in the wrong hands. Until 2026-12-12
+  nothing bounded how often a key could read.
+- `POST /api/query-kb/sources`, behind the same key check and counted as one
+  read, answers the evaluation script's pre-flight: the asker sends the
+  expected source names, `{"sources": ["handbook/welcome.md", ...]}` (at
+  most 200, each at most 300 characters; past either it is 422, never
+  clipped), and the door answers a chunk count for each, read only from what
+  that key may already query (the global knowledge base and the departments
+  at its rung), with the number of those collections that refuse a search.
+  It lists nothing the asker did not name, returns no text and no
+  department names, and logs no names.
 - A guest's `use_peers` no longer decides anything (2026-11-20). At the
   shipped `PEER_CONSUME_MIN_LEVEL` (1) a guest asking for peers is refused
   them, as before. Where an operator lowered it to 0, a guest used to ask
@@ -1320,6 +1338,13 @@ pairs). The run refuses to start while the boot ingest is still embedding,
 so a fresh deploy measures a whole corpus, never a half-ingested one.
 Deeper measurement (A/B arms, noise bands) lives in
 `backend/scripts/eval_retrieval.py` - run it inside the container.
+Its pre-flight refuses to count a run whose expected sources it cannot see.
+A source this instance's own store lacks is asked of every enabled peer
+(each peer's `POST /api/query-kb/sources`), since the answer pass asks them
+too; a peer that cannot be asked (an older version, a rejected key, an open
+circuit) or whose store cannot search fails the pre-flight with the reason.
+Its retrieval-only pass reads this instance's own store alone and says so
+when peers are enabled.
 After any change to a judge rubric prompt, recalibrate before it grades real
 rows: `docker compose exec backend python scripts/judge_calibration.py` runs
 planted pass and fail cases for every rubric (one judge call each) and exits

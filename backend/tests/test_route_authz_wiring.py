@@ -45,6 +45,10 @@ PUBLIC_BY_DESIGN = {
     # middleware gate, by path, and the same handler behind it.
     ("GET", "/api/query-kb"),
     ("POST", "/api/query-kb"),
+    # The door's source check (2026-12-12, the eval pre-flight's question):
+    # the same middleware gate (auth.PEER_DOOR_PATHS), the same fail-closed
+    # 403 without the stamp (tested below), counted as one read.
+    ("POST", "/api/query-kb/sources"),
     # Liveness + version: monitoring probes carry no JWT.
     ("GET", "/"),
     ("GET", "/api/version"),
@@ -136,6 +140,7 @@ def test_query_kb_fails_closed_without_a_peer_scope(client):
     public-by-design entry documenting its own gate."""
     assert client.get("/api/query-kb", params={"q": "anything"}).status_code == 403
     assert client.post("/api/query-kb", json={"q": "anything"}).status_code == 403
+    assert client.post("/api/query-kb/sources", json={"sources": ["a.md"]}).status_code == 403
 
 
 # ── The privilege LEVEL, not just "is it protected" ──────────────────────────
@@ -273,6 +278,7 @@ REQUIRED_GUARD = {
     ("POST", "/api/peers/{peer_id}/reset-breaker"): "require_owner",
     ("GET", "/api/query-kb"): "public",
     ("POST", "/api/query-kb"): "public",
+    ("POST", "/api/query-kb/sources"): "public",
     ("GET", "/api/sessions"): "require_permission:view_analytics",
     # The caller's OWN sessions - deliberately a LOWER tier than the
     # all_users operator view above. The chat sidebar reads this one; a
@@ -462,8 +468,9 @@ def test_the_pin_covers_every_route():
     the suite noticing."""
     # 99 since 2026-09-21: GET /api/help/page, the in-product help's page read.
     # 100 since 2026-11-16: POST /api/query-kb, the peer question in a body.
-    assert len(_actual_guards()) == 100, (
-        f"expected 100 routes, found {len(_actual_guards())} - a router failed "
+    # 101 since 2026-12-12: POST /api/query-kb/sources, the pre-flight's source check.
+    assert len(_actual_guards()) == 101, (
+        f"expected 101 routes, found {len(_actual_guards())} - a router failed "
         "to register, or routes were added without updating this count")
 
 

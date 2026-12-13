@@ -611,3 +611,85 @@ def query_peer_kb(peer: dict, query: str, n_results: int = PEER_QUERY_N,
     finally:
         if resp is not None:
             _release(resp)
+
+
+# -- The eval pre-flight's source check (2026-12-12) ---------------------------
+
+class PeerSourceCheckFailed(Exception):
+    """The pre-flight could not read a peer's sources. The message is written
+    here: a status, a kind of error or a variable's name, never a URL and
+    never a source name."""
+
+
+def check_peer_sources(peer: dict, names: list[str],
+                       timeout: int = PEER_TIMEOUT_SECONDS) -> dict:
+    """Ask a peer how many chunks it holds for each of `names`, read from what
+    this instance's key may query there (its door's /api/query-kb/sources),
+    and how many of those collections refuse a search. Returns
+    {"counts": {name: int}, "unsearchable": int}, the counts for exactly the
+    names asked.
+
+    For the eval script's pre-flight, which must not count a run whose
+    expected sources it cannot see: every failure RAISES PeerSourceCheckFailed
+    with its reason, where query_peer_kb answers [] - "could not ask" read as
+    "nothing there" would fail the pre-flight on the wrong grounds or, worse,
+    pass it. A peer whose circuit is open fails here too: the answer pass
+    would skip it, so its sources are not visible to the run.
+
+    The breaker is read, never written: a pre-flight is a measurement of the
+    chat lane's state, not traffic in it. Pinned, bounded and redirect-free
+    like every request this module makes."""
+    url = peer["url"].rstrip("/")
+    peer_id = peer.get("id") or peer.get("name", url)
+    if _circuit_open(peer_id):
+        raise PeerSourceCheckFailed(
+            "its circuit is open, so the answer pass would skip it (reset the breaker "
+            "once the peer is healthy)")
+    try:
+        url, ip = resolve_peer_url(url, require_resolution=False)
+    except PeerURLRefused as e:
+        raise PeerSourceCheckFailed(f"refused: {type(e).__name__}") from None
+    if ip is None:
+        raise PeerSourceCheckFailed("its host does not resolve")
+    key = peer_key_for(peer)
+    headers = {"X-Peer-Key": key} if key else {}
+    resp = None
+    try:
+        resp = _pinned_request("POST", f"{url}/api/query-kb/sources", ip,
+                               json_body={"sources": list(names)}, headers=headers,
+                               timeout=timeout)
+        status = resp.status_code
+        if status in (401, 403):
+            raise PeerSourceCheckFailed(
+                f"it rejected this instance (HTTP {status}): the key here ({_key_label(peer)}) "
+                f"is unset or wrong, or it does not serve this caller")
+        if status in (404, 405):
+            raise PeerSourceCheckFailed(
+                f"it does not serve the source check (HTTP {status}): an older version, "
+                f"upgrade it")
+        if status != 200:
+            raise PeerSourceCheckFailed(f"HTTP {status}")
+        body = resp.json()
+        counts = body.get("counts") if isinstance(body, dict) else None
+        unsearchable = body.get("unsearchable") if isinstance(body, dict) else None
+        if (not isinstance(counts, dict) or not isinstance(unsearchable, int)
+                or isinstance(unsearchable, bool)):
+            raise PeerSourceCheckFailed("it answered in a shape this instance does not read")
+        got = {}
+        for n in names:
+            c = counts.get(n, 0)
+            got[n] = c if isinstance(c, int) and not isinstance(c, bool) and c > 0 else 0
+        return {"counts": got, "unsearchable": unsearchable}
+    except PeerSourceCheckFailed:
+        raise
+    except _req.exceptions.Timeout:
+        raise PeerSourceCheckFailed(f"timed out after {timeout}s") from None
+    except _req.exceptions.ConnectionError as exc:
+        raise PeerSourceCheckFailed(f"connection error: {type(exc).__name__}") from None
+    except (PeerResponseTooLarge, PeerURLRefused) as exc:
+        raise PeerSourceCheckFailed(str(exc)[:300]) from None
+    except Exception as exc:
+        raise PeerSourceCheckFailed(type(exc).__name__) from None
+    finally:
+        if resp is not None:
+            _release(resp)
