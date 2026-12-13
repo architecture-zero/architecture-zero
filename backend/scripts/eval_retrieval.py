@@ -276,8 +276,8 @@ def fetch_questions():
 
 
 def _enabled_peers() -> list[dict]:
-    """The peers the answer pass asks: every enabled one (eval_runner's peer
-    lane reads the same list)."""
+    """The peers an answer pass run with --use-peers asks: every enabled one
+    (eval_runner's peer lane reads the same list)."""
     from app.peers import get_peers
     return [p for p in get_peers() if p.get("enabled")]
 
@@ -286,9 +286,9 @@ def _peer_preflight(needles: list[str]) -> tuple[dict, list[str]]:
     """Ask each enabled peer for `needles` (the expected sources this
     instance's own store lacks) and for its search health (2026-12-12).
 
-    The answer pass asks the enabled peers, so a source a peer holds IS
-    visible to the run, and a peer whose store cannot search would leave the
-    run silently without it. Returns ({needle: (chunks, peer name)}, problems):
+    Called only for a run with --use-peers: its answer pass asks the enabled
+    peers, so a source a peer holds IS visible to that run, and a peer whose
+    store cannot search would leave it silently without one. Returns ({needle: (chunks, peer name)}, problems):
     a problem is a peer that could not be asked, with its reason, or one
     whose collections refuse a search. Any problem fails the pre-flight - a
     peer the run depends on that cannot be read is a run whose numbers do not
@@ -312,17 +312,21 @@ def _peer_preflight(needles: list[str]) -> tuple[dict, list[str]]:
     return found, problems
 
 
-def preflight(questions) -> bool:
+def preflight(questions, use_peers: bool = False) -> bool:
     """Verify every expected source is visible to THIS process's vector
-    store handle, or to an enabled peer the answer pass asks (2026-12-12).
+    store handle, or, for a run with --use-peers (`use_peers`), to an enabled
+    peer its answer pass asks (2026-12-12).
     Prints the marker-source chunk counts; returns False if anything
     expected is invisible (then the run's numbers must not be trusted) -
     unless the owner retired it (RETIRED_SOURCES), which is printed with its
     ruling - or if a peer the run asks cannot be read or cannot search.
 
-    Until 2026-12-12 it read this instance's store alone, so an instance
-    whose departments live in its peers' stores could never pass it while
-    its answer pass asked those peers."""
+    Until 2026-12-12 it read this instance's store alone. The first cut of
+    the peer half (the same day) asked the enabled peers on every run, while
+    this script's answer pass asked none, so a source only a peer held read
+    OK and the run could not see it: the peers are asked only when the
+    answer pass asks them too, and without --use-peers such a source reads
+    MISSING with the peers not asked named."""
     sources = list_sources()  # all collections, [{source, count, department}]
     print(f"\n=== PRE-FLIGHT: corpus visibility from THIS process "
           f"({len(sources)} sources) ===")
@@ -348,9 +352,9 @@ def preflight(questions) -> bool:
             else:
                 not_here.append(nd)
     peers = _enabled_peers()
-    if peers:
+    if use_peers and peers:
         print(f"=== PRE-FLIGHT: the {len(peers)} enabled peer(s) the answer pass asks "
-              f"({len(not_here)} expected source(s) not in this store) ===")
+              f"(--use-peers; {len(not_here)} expected source(s) not in this store) ===")
         found, problems = _peer_preflight(not_here)
     else:
         found, problems = {}, []
@@ -361,6 +365,10 @@ def preflight(questions) -> bool:
         else:
             print(f"  MISSING {nd:<44} chunks=0     depts=-")
             missing.append(nd)
+    if missing and peers and not use_peers:
+        print(f"  (not asked: the {len(peers)} enabled peer(s). This run's answer pass "
+              f"asks no peer; --use-peers asks them, there and here, as the in-app "
+              f"run's use_peers does)")
     for pr in problems:
         print(f"  PEER    {pr}")
     if problems:
@@ -374,7 +382,7 @@ def preflight(questions) -> bool:
         print("Numbers from this run would NOT count. Aborting.")
         return False
     print("pre-flight clean: every expected source is visible"
-          + (", here or in an enabled peer." if peers else "."))
+          + (", here or in an enabled peer." if use_peers and peers else "."))
 
     # KNN HEALTH PROBE. The visibility check above is col.get, and a get can
     # answer while a search cannot: on the embedded store of 2026-08 a
@@ -480,7 +488,7 @@ def _pass_metrics(rows: list[dict]) -> dict:
     return out
 
 
-def run_answers(questions, n_results, label=""):
+def run_answers(questions, n_results, label="", use_peers=False):
     """A full ANSWER-mode pass, IN THIS PROCESS.
 
     Why this exists: measuring the answer layer only through the app's HTTP
@@ -527,10 +535,16 @@ def run_answers(questions, n_results, label=""):
                 "expected_source": q.expected_source, "notes": q.notes,
                 "as_level": q.as_level, "holdout": q.holdout or 0,
                 "setup_turns": getattr(q, "setup_turns", None)} for q in questions]
+    # --use-peers (2026-12-12): the in-app run's use_peers, explicit here; said
+    # before the banner, which keeps its form.
+    if use_peers:
+        print(f"\nNOTE: this answer pass asks the {len(_enabled_peers())} enabled peer(s) "
+              f"too (--use-peers).")
     print(f"\n=== ANSWER RUN{' ' + label if label else ''}: {len(payload)} questions | "
           f"writer {model} | judge {judge} | run_id {run_id}", flush=True)
 
-    _run_eval_job(run_id, run_at, payload, model, True, n_results, False)
+    _run_eval_job(run_id, run_at, payload, model, True, n_results, False,
+                  use_peers=use_peers)
 
     retired_ids = {q.id for q in questions if _retired_ruling(q.expected_source)}
     with get_session() as db:
@@ -581,14 +595,15 @@ def run_cohort(questions, top_k, misses_only, label="", stamp=False):
         return None
 
     # THIS PASS READS THIS INSTANCE'S STORE ALONE (said since 2026-12-12):
-    # app.rerank.retrieve never asks a peer, while the answer pass does. On an
-    # instance whose departments live in its peers it measures the hub, not
-    # the product, so it says so before its RUN section.
+    # app.rerank.retrieve never asks a peer; only an answer pass run with
+    # --use-peers does. On an instance whose departments live in its peers it
+    # measures the hub, not the product, so it says so before its RUN section.
     n_peers = len(_enabled_peers())
     if n_peers:
         print(f"\nNOTE: this retrieval pass reads this instance's own store alone; the "
-              f"answer pass also asks {n_peers} enabled peer(s), so an expected source only "
-              f"a peer holds scores as a miss here.")
+              f"{n_peers} enabled peer(s) are not asked (an answer pass run with "
+              f"--use-peers asks them), so an expected source only a peer holds scores "
+              f"as a miss here.")
     print(f"\n=== RUN{' ' + label if label else ''}: {len(questions)} questions, "
           f"top_k={top_k}, retrieval={tag}, pause={PAUSE}s ===", flush=True)
 
@@ -858,20 +873,31 @@ def main():
                          "NOISE BAND. Repeating retrieval is pointless (identical every "
                          "time); repeating the answer layer is the only way to know whether "
                          "a delta is real.")
+    ap.add_argument("--use-peers", action="store_true",
+                    help="the answer pass asks every enabled peer too, as the in-app run's "
+                         "use_peers does, and the pre-flight then counts a source an enabled "
+                         "peer holds and fails on a peer it cannot read. Off by default: the "
+                         "pass and the pre-flight read this instance alone. With --answers "
+                         "only: the retrieval pass never asks a peer.")
     args = ap.parse_args()
+    if args.use_peers and not args.answers:
+        print("--use-peers applies to the answer pass (--answers): the retrieval pass "
+              "reads this instance's own store alone.")
+        return 2
 
     questions = fetch_questions()
     if not questions:
         print("No eval questions in the DB.")
         return 1
 
-    if not preflight(questions):
+    if not preflight(questions, use_peers=args.use_peers):
         return 2
 
     if args.answers:
         passes = [p for p in (run_answers(questions, args.top_k,
                                           label=(f"pass {i + 1}/{args.repeat}"
-                                                 if args.repeat > 1 else ""))
+                                                 if args.repeat > 1 else ""),
+                                          use_peers=args.use_peers)
                               for i in range(max(1, args.repeat))) if p]
         if not passes:
             return 2

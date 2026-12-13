@@ -662,7 +662,9 @@ def check_peer_sources(peer: dict, names: list[str],
         if status in (401, 403):
             raise PeerSourceCheckFailed(
                 f"it rejected this instance (HTTP {status}): the key here ({_key_label(peer)}) "
-                f"is unset or wrong, or it does not serve this caller")
+                f"is unset or wrong, it does not serve this caller, or it predates the source "
+                f"check (an older peer's key gate names /api/query-kb alone, so this path meets "
+                f"its sign-in wall; upgrade it)")
         if status in (404, 405):
             raise PeerSourceCheckFailed(
                 f"it does not serve the source check (HTTP {status}): an older version, "

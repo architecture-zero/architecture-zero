@@ -1339,12 +1339,15 @@ so a fresh deploy measures a whole corpus, never a half-ingested one.
 Deeper measurement (A/B arms, noise bands) lives in
 `backend/scripts/eval_retrieval.py` - run it inside the container.
 Its pre-flight refuses to count a run whose expected sources it cannot see.
-A source this instance's own store lacks is asked of every enabled peer
-(each peer's `POST /api/query-kb/sources`), since the answer pass asks them
-too; a peer that cannot be asked (an older version, a rejected key, an open
-circuit) or whose store cannot search fails the pre-flight with the reason.
-Its retrieval-only pass reads this instance's own store alone and says so
-when peers are enabled.
+Its answer pass reads this instance alone unless it is run with
+`--answers --use-peers` (the in-app run's `use_peers`): then the pass asks
+every enabled peer, and so does the pre-flight, for each source this
+instance's own store lacks (each peer's `POST /api/query-kb/sources`); a
+peer that cannot be asked (an older version, a rejected key, an open
+circuit) or whose store cannot search fails it with the reason. Without the
+flag a source only a peer holds reads MISSING, and the peers not asked are
+named. The retrieval-only pass reads this instance's own store alone and
+says so when peers are enabled.
 After any change to a judge rubric prompt, recalibrate before it grades real
 rows: `docker compose exec backend python scripts/judge_calibration.py` runs
 planted pass and fail cases for every rubric (one judge call each) and exits

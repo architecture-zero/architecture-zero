@@ -450,11 +450,11 @@ SUP = {"id": "s", "name": "support", "url": "http://s.example", "enabled": True}
 OFF = {"id": "o", "name": "retired-peer", "url": "http://o.example", "enabled": False}
 
 
-def test_fix_a_source_in_an_enabled_peer_passes_and_is_named(hub, monkeypatch, capsys):
+def test_fix_with_use_peers_a_source_in_an_enabled_peer_passes_and_is_named(hub, monkeypatch, capsys):
     asked = _peers(monkeypatch, [ENG, SUP, OFF],
                    {"engineering": {"engineering/runbook.md": 5}, "support": {}})
     qs = [_q("local:handbook/welcome.md"), _q("local:engineering/runbook.md")]
-    assert ev.preflight(qs) is True
+    assert ev.preflight(qs, use_peers=True) is True
     out = capsys.readouterr().out
     assert re.search(r"OK +engineering/runbook\.md +chunks=5 +peer=engineering", out), out
     assert "every expected source is visible, here or in an enabled peer." in out
@@ -469,22 +469,23 @@ def test_control_a_source_in_no_store_still_fails(hub, monkeypatch, capsys):
     assert "MISSING never-ingested.md" in capsys.readouterr().out
 
 
-def test_fix_a_peer_that_cannot_be_read_fails_the_preflight(hub, monkeypatch, capsys):
+def test_fix_with_use_peers_a_peer_that_cannot_be_read_fails_the_preflight(hub, monkeypatch, capsys):
     _peers(monkeypatch, [ENG, SUP], {
         "engineering": {"engineering/runbook.md": 5},
         "support": peers.PeerSourceCheckFailed("it does not serve the source check (HTTP 404): "
                                                "an older version, upgrade it")})
-    assert ev.preflight([_q("local:engineering/runbook.md")]) is False
+    assert ev.preflight([_q("local:engineering/runbook.md")], use_peers=True) is False
     out = capsys.readouterr().out
     assert "PEER    peer support: it does not serve the source check (HTTP 404)" in out
     assert "PRE-FLIGHT FAILED: 1 peer(s)" in out
 
 
-def test_fix_a_peer_that_cannot_search_fails_the_preflight(hub, monkeypatch, capsys):
-    """Asked even when the hub holds every source: the answer pass asks the
-    peer either way, and a peer that cannot search drops out silently."""
+def test_fix_with_use_peers_a_peer_that_cannot_search_fails_the_preflight(hub, monkeypatch, capsys):
+    """Asked even when the hub holds every source: an answer pass run with
+    --use-peers asks the peer either way, and a peer that cannot search drops
+    out silently."""
     asked = _peers(monkeypatch, [ENG], {"engineering": {"_broken": 1}})
-    assert ev.preflight([_q("local:handbook/welcome.md")]) is False
+    assert ev.preflight([_q("local:handbook/welcome.md")], use_peers=True) is False
     assert "peer engineering: 1 collection(s) refuse a search" in capsys.readouterr().out
     assert asked == [("engineering", [])]
 
@@ -495,6 +496,105 @@ def test_control_with_no_peers_enabled_the_preflight_reads_the_hub_alone(hub, mo
     out = capsys.readouterr().out
     assert asked == [] and "enabled peer" not in out
     assert ev.preflight([_q("local:engineering/runbook.md")]) is False
+
+
+# --- the pre-flight asks peers only when the answer pass does (--use-peers) ------------
+# The script's answer pass asked no peer (run_answers left _run_eval_job's use_peers at
+# False) while the pre-flight counted any enabled peer's copy, so a source only a peer
+# held read OK and the run could not see it (found 2026-12-12 night, by the two twin
+# ports). One flag now drives both: --use-peers, the in-app run's use_peers.
+
+def test_fix_without_use_peers_a_source_only_a_peer_holds_is_missing(hub, monkeypatch, capsys):
+    asked = _peers(monkeypatch, [ENG], {"engineering": {"engineering/runbook.md": 5}})
+    assert ev.preflight([_q("local:engineering/runbook.md")]) is False
+    assert "MISSING engineering/runbook.md" in capsys.readouterr().out
+    assert asked == []
+
+
+def test_fix_without_use_peers_the_failure_names_the_peers_not_asked(hub, monkeypatch, capsys):
+    _peers(monkeypatch, [ENG, SUP, OFF], {"engineering": {}, "support": {}})
+    assert ev.preflight([_q("local:engineering/runbook.md")]) is False
+    assert "not asked: the 2 enabled peer(s)" in capsys.readouterr().out
+
+
+def test_fix_without_use_peers_a_peer_that_cannot_search_is_not_asked(hub, monkeypatch, capsys):
+    asked = _peers(monkeypatch, [ENG], {"engineering": {"_broken": 1}})
+    assert ev.preflight([_q("local:handbook/welcome.md")]) is True
+    out = capsys.readouterr().out
+    assert asked == [] and "PEER" not in out
+    assert "every expected source is visible." in out
+
+
+def _main(monkeypatch, argv):
+    """main() with its pre-flight and passes stubbed: what each was handed."""
+    seen: dict = {}
+    monkeypatch.setattr(sys, "argv", ["eval_retrieval.py", *argv])
+    monkeypatch.setattr(ev, "fetch_questions", lambda: [_q("local:handbook/welcome.md")])
+
+    def pre(qs, use_peers=False):
+        seen["preflight"] = use_peers
+        return True
+
+    def answers(qs, n, label="", use_peers=False):
+        seen["answers"] = use_peers
+        return None
+
+    monkeypatch.setattr(ev, "preflight", pre)
+    monkeypatch.setattr(ev, "run_answers", answers)
+    monkeypatch.setattr(ev, "run_cohort", lambda *a, **kw: seen.update(cohort=True))
+    return ev.main(), seen
+
+
+def test_fix_use_peers_reaches_the_preflight_and_the_answer_pass(monkeypatch):
+    rc, seen = _main(monkeypatch, ["--answers", "--use-peers"])
+    assert seen == {"preflight": True, "answers": True}
+    assert rc == 2                                  # the stub pass returned nothing
+
+
+def test_control_without_the_flag_both_read_this_instance_alone(monkeypatch):
+    _, seen = _main(monkeypatch, ["--answers"])
+    assert seen == {"preflight": False, "answers": False}
+
+
+def test_fix_use_peers_without_answers_is_refused(monkeypatch, capsys):
+    rc, seen = _main(monkeypatch, ["--use-peers"])
+    assert rc == 2 and seen == {}
+    assert "--use-peers applies to the answer pass" in capsys.readouterr().out
+
+
+def test_fix_the_answer_pass_hands_use_peers_to_the_runner(monkeypatch):
+    import app.config as cfg
+    import app.eval_runner as er
+    import app.providers as prov
+    got: dict = {}
+
+    class _Stop(Exception):
+        pass
+
+    def job(*a, **kw):
+        got["use_peers"] = kw.get("use_peers", a[7] if len(a) > 7 else False)
+        raise _Stop()
+
+    monkeypatch.setattr(er, "_run_eval_job", job)
+    monkeypatch.setattr(cfg, "get_config", lambda key, default=None: "")
+    monkeypatch.setattr(prov, "_provider_for_model", lambda m: m)   # writer and judge differ
+    q = type("Q", (), {"id": 1, "question": "q", "category": "c", "notes": "",
+                       "expected_source": "local:a.md", "as_level": None, "holdout": 0})()
+    for flag in (True, False):
+        with pytest.raises(_Stop):
+            ev.run_answers([q], 5, use_peers=flag)
+        assert got["use_peers"] is flag
+
+
+def test_fix_a_401_also_names_a_peer_older_than_the_check(monkeypatch, closed_circuit):
+    """An older peer's key gate names /api/query-kb alone, so the new path meets its
+    sign-in wall and answers 401: the reason must not blame the key alone."""
+    _resolver(monkeypatch, {"peer.example.com": [PUBLIC]})
+    _capture_sends(monkeypatch, route=lambda req: _response(status=401, payload={}))
+    with pytest.raises(peers.PeerSourceCheckFailed) as e:
+        peers.check_peer_sources(PEER, ["a.md"])
+    assert "rejected this instance" in str(e.value)
+    assert "predates the source check" in str(e.value)
 
 
 def _drive_cohort_to_its_first_question(monkeypatch, listed):
@@ -522,7 +622,7 @@ def test_fix_the_retrieval_pass_says_it_reads_the_hub_alone(monkeypatch, capsys)
     out = capsys.readouterr().out
     note = out.find("NOTE: this retrieval pass reads this instance's own store alone")
     assert note != -1, out
-    assert "asks 2 enabled peer(s)" in out
+    assert "the 2 enabled peer(s) are not asked" in out
     assert note < out.find("=== RUN")
 
 
