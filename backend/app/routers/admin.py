@@ -166,8 +166,10 @@ def admin_set_config(body: dict, current_user: dict = Depends(require_permission
                "rag_similarity_threshold",
                "default_rag_enabled", "guest_mode_enabled",
                # The trust panel's note (2026-12-12): plain text the public
-               # page shows, capped below; no answer path reads it.
-               TRUST_NOTE_KEY}
+               # page shows, capped below; no answer path reads it. A literal,
+               # as every key here (the 500-sweep test reads them as strings);
+               # tests/test_trust_note.py pins it to TRUST_NOTE_KEY.
+               "trust_panel_note"}
     # Refuse unknown keys BY NAME (2026-08-27). Both skips below used to be a
     # bare `continue`: a key outside the allowlist, and a non-list `suggestions`,
     # were dropped in silence and answered 200 - and the audit line logged the

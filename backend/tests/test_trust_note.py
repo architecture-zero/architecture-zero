@@ -100,3 +100,11 @@ def test_a_real_setting_still_moves_the_stamp(client):
             set_config("rag_similarity_threshold", "0.40")
         else:
             set_config("rag_similarity_threshold", before)
+
+
+def test_the_admin_allowlist_names_the_note_key():
+    """The allowlist holds literals (the 500-sweep test reads them as strings),
+    so the key is spelled out there; this keeps the two spellings one."""
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "app/routers/admin.py").read_text(encoding="utf-8")
+    assert f'"{tp.TRUST_NOTE_KEY}"' in src
