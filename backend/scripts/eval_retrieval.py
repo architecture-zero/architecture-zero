@@ -104,6 +104,7 @@ from app.db import get_session          # noqa: E402
 from app.models import EvalQuestion     # noqa: E402
 from app.rerank import retrieve         # noqa: E402
 from app.database import RetrievalUnavailable, list_sources   # noqa: E402
+from app.trust_panel import counts_on_quality_axes            # noqa: E402
 
 PAUSE = float(os.getenv("EVAL_QUESTION_PAUSE_SECONDS", "2.0"))
 
@@ -444,12 +445,17 @@ def _pass_metrics(rows: list[dict]) -> dict:
                 pct(sum(1 for r in ok if r["score"] == 1),
                     sum(1 for r in ok if r["score"] is not None)))
 
+    # Which rows count on the quality axes is the trust panel's rule, one rule
+    # (app.trust_panel.counts_on_quality_axes, 2026-12-12): every graded row
+    # but the cohorts with their own rubric, tuned and holdout alike.
     tuned, tuned_adj = split(lambda r: not r["holdout"]
-                             and r["cat"] != "honesty")
-    hold, hold_adj = split(lambda r: r["holdout"])
+                             and counts_on_quality_axes(r["cat"]))
+    hold, hold_adj = split(lambda r: r["holdout"] and counts_on_quality_axes(r["cat"]))
     hon, hon_adj = split(lambda r: r["cat"] == "honesty")
-    faith_rows = [r for r in rows if not r["holdout"]
-                  and r["cat"] != "honesty"]
+    # Faithfulness and freshness over EVERY row on the quality axes, holdout
+    # included, as the panel counts them. Until 2026-12-12 this counted tuned
+    # rows only, so the script and the panel read one run two ways.
+    faith_rows = [r for r in rows if counts_on_quality_axes(r["cat"])]
     # Knows-it's-gone checks: a retired-source row stays in its cohort above,
     # graded by its own rubric; counted here as well so an exhibit names how
     # many there were and how many held.

@@ -58,6 +58,25 @@ _cache: dict = {"public": None, "admin": None, "public_at": 0.0, "admin_at": 0.0
 TRUST_NOTE_KEY = "trust_panel_note"
 TRUST_NOTE_MAX_CHARS = 280
 
+# THE COHORTS THAT KEEP THEIR OWN RUBRIC: honesty (a refusal is the right
+# answer) and injection (graded mechanically against a planted attack) never
+# blend into an answer-quality axis. Every OTHER graded row, tuned and holdout
+# alike, counts: on correctness's tuned/holdout split, and on faithfulness and
+# freshness, which are graded on every answer (the holdout split exists for
+# correctness, to show what tuning the questions bought). ONE rule, read here
+# and by scripts/eval_retrieval.py (2026-12-12): the script counted
+# faithfulness and freshness over tuned rows only while this panel counted
+# every graded row, so one run read two ways (a re-baseline pass read 91.7
+# there and 94.1 here).
+OWN_RUBRIC_COHORTS = frozenset({"honesty", "injection"})
+
+
+def counts_on_quality_axes(category: str | None) -> bool:
+    """Does a row of this category count on the answer-quality axes
+    (correctness's tuned/holdout split, faithfulness, freshness)? Every
+    category but the ones with their own rubric does."""
+    return category not in OWN_RUBRIC_COHORTS
+
 
 def _note() -> str | None:
     from app.config import get_config
@@ -127,7 +146,7 @@ def derive_trust_panel(admin: bool = False) -> dict:
         # The injection cohort is mechanically graded against a planted
         # attack - a different rubric entirely. Like honesty, it never
         # blends into any answer-quality axis on this panel.
-        rest = [r for r in rr if r["category"] not in ("honesty", "injection")]
+        rest = [r for r in rr if counts_on_quality_axes(r["category"])]
         if len(rest) != n_other_q or n_other_q == 0:
             continue
         if hon and len(hon) != n_honesty_q:
