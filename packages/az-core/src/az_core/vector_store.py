@@ -150,7 +150,15 @@ _IPV4 = re.compile(r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$")
 # (source, from_file, entry_date, pii_flagged ...). Not a SQL safety measure -
 # the key travels inside a bound JSON parameter - but a refusal of anything
 # shaped like an operator or a path, so a filter means exactly one key.
-_FILTER_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
+#
+# FILTER_KEY_MAX is the longest key a filter may name, and part of this
+# module's contract since 1.8.3: a backend that builds keys from outside
+# names (a group's name, say) cuts them to it by importing it, where one
+# used to copy the number out of the pattern below. Decided 2026-12-13: the
+# limit stays 64 (ample for a key, and a bounded key keeps a filter small);
+# what changed is that it is named.
+FILTER_KEY_MAX = 64
+_FILTER_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,%d}$" % (FILTER_KEY_MAX - 1))
 
 # Longer ids are refused rather than left to the primary key's index, whose
 # entry limit (about 2.7 KB) would refuse them with an error naming none of
@@ -345,7 +353,7 @@ def _check_include(include, default, allowed, op: str) -> tuple:
 def _check_filter_key(key) -> None:
     if not isinstance(key, str) or not _FILTER_KEY.match(key):
         raise ValueError("Expected a where key of letters, digits, '_', '.' or '-' "
-                         "(at most 64, not starting with '$' or a digit)")
+                         f"(at most {FILTER_KEY_MAX}, not starting with '$' or a digit)")
 
 
 def _compile_where(where):

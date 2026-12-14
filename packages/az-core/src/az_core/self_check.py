@@ -173,6 +173,26 @@ def ollama_model_list(resp) -> list | None:
     return models
 
 
+def ollama_can_chat(model: dict) -> bool:
+    """Whether a model from Ollama's /api/tags can answer a chat.
+
+    Ollama names what each model can do in `capabilities` ("completion",
+    "tools", "vision", "thinking", "embedding"); an embedding model such as
+    nomic-embed-text lists only "embedding" and fails every chat turn, so a
+    model picker leaves it out. When the field is there it decides. An older
+    Ollama sends none (0.22.1 has none, 0.40.19 does, read 2026-12-11): there
+    the name decides - a name with "embed" in it is left out, every other
+    model stays. A field that is not a list reads as no field.
+
+    Here since 1.8.3: each backend's model route carried its own copy of this
+    (2026-12-11), and the same rule in several places is how they come to
+    disagree."""
+    caps = model.get("capabilities")
+    if isinstance(caps, list):
+        return "completion" in caps
+    return "embed" not in str(model.get("name", "")).lower()
+
+
 def redis_enabled() -> bool:
     return bool(os.getenv("REDIS_URL", "").strip())
 
