@@ -376,8 +376,8 @@ def get_available_models(all_versions: bool = False):
         except Exception:
             models = []
         # A provider with no model to chat with is left out (2026-12-13): an
-        # Ollama holding only the embedder (the VM's, since the Stage 5
-        # cutover) drew an empty "Local" group in every picker.
+        # Ollama used for embeddings alone holds no chat model, and drew an
+        # empty "Local" group in the picker.
         if models:
             groups.append({"provider": "ollama", "label": "Local", "models": models})
     # Anthropic/OpenAI follow the registry's dormant-until-keyed rule: a

@@ -1,7 +1,7 @@
-"""The import's requests name their client (2026-12-13; found at Northwind's cutover, 2026-12-12).
+"""The import's requests name their client (2026-12-13).
 
-Cloudflare's bot rules in front of the GPU node refuse Python's own User-Agent ("Python-urllib/3.x") with a
-403, error 1010, so every import had to pass `--header-env User-Agent:...`. The Embedder now sends
+Common bot rules in front of an embedding server refuse Python's own User-Agent ("Python-urllib/3.x"; Cloudflare
+answers it 403, error 1010), so an import had to pass `--header-env User-Agent:...` by hand. The Embedder now sends
 `az-core-vector-import/<version>` on every request; a `--header-env User-Agent` still wins.
 
 FIX cases fail on the code before (the request said Python-urllib); CONTROL cases hold on both. These talk to

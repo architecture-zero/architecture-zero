@@ -1,10 +1,9 @@
 """The picker leaves out a Local group with no model to chat with (2026-12-13).
 
-Found 2026-12-11 on az-thestatic-tv and read fleet-wide 2026-12-13: since the
-Stage 5 cutover the VM's one Ollama holds only the embedder, which the picker
-rightly leaves out (`_ollama_can_chat`), so every surface with its Ollama
-toggle on drew a "Local" group with nothing in it. The same when Ollama does
-not answer.
+A deployment may use Ollama for embeddings alone: its Ollama then holds only
+an embedding model, which the picker rightly leaves out (`_ollama_can_chat`),
+so with the Ollama toggle on the picker drew a "Local" group with nothing in
+it. The same when Ollama does not answer.
 
 FIX: an Ollama holding only an embedder, or one that does not answer, adds
 no "ollama" group. CONTROL: an Ollama with a chat model keeps its group.

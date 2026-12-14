@@ -83,9 +83,9 @@ TRUST_TIERS = ("system", "curated", "external", "untrusted")
 
 _MAX_RESPONSE_BYTES = 256 * 1024 * 1024
 # Every request names its client. Python's own User-Agent ("Python-urllib/3.x")
-# is refused by Cloudflare's bot rules (403, error 1010) in front of the GPU
-# node, so each import had to pass --header-env User-Agent:... (found at
-# Northwind's cutover, 2026-12-12). A --header-env User-Agent still wins.
+# is refused by common bot rules in front of an embedding server (Cloudflare
+# answers it 403, error 1010), so an import had to pass --header-env
+# User-Agent:... by hand (2026-12-13). A --header-env User-Agent still wins.
 USER_AGENT = f"az-core-vector-import/{__version__}"
 
 
