@@ -1,7 +1,7 @@
 """The picker leaves out a Local group with no model to chat with (2026-12-13).
 
 A deployment may use Ollama for embeddings alone: its Ollama then holds only
-an embedding model, which the picker rightly leaves out (`_ollama_can_chat`),
+an embedding model, which the picker rightly leaves out (`az_core.self_check.ollama_can_chat`),
 so with the Ollama toggle on the picker drew a "Local" group with nothing in
 it. The same when Ollama does not answer.
 

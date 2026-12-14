@@ -32,7 +32,7 @@ from app.providers import (ENABLE_OLLAMA, ENABLE_ANTHROPIC, ENABLE_OPENAI,
                            _get_runtime, _get_runtime_bool)
 from app.runtime_config import (_config_or_default, _ollama_get, DEFAULT_MODEL,
                                 RAG_SIMILARITY_THRESHOLD)
-from az_core.self_check import ollama_model_list
+from az_core.self_check import ollama_can_chat, ollama_model_list
 
 router = APIRouter()
 
@@ -332,22 +332,6 @@ def _is_blocked_model(model_name: str) -> bool:
     return name in blocked or name.split(":")[0] in blocked
 
 
-def _ollama_can_chat(model: dict) -> bool:
-    """Whether a model from Ollama's /api/tags can answer a chat (2026-12-11).
-
-    Ollama names what each model can do in `capabilities` ("completion",
-    "tools", "vision", "thinking", "embedding"); an embedding model such as
-    nomic-embed-text lists only "embedding" and fails every chat turn, so the
-    picker leaves it out. When the field is there it decides. An older Ollama
-    sends none (0.22.1 has none, 0.40.19 does, read 2026-12-11): there the
-    name decides - a name with "embed" in it is left out, every other model
-    stays."""
-    caps = model.get("capabilities")
-    if isinstance(caps, list):
-        return "completion" in caps
-    return "embed" not in str(model.get("name", "")).lower()
-
-
 @router.get("/api/models", dependencies=[Depends(get_current_user)])
 def get_available_models(all_versions: bool = False):
     """Returns grouped models for all enabled providers. Covered by
@@ -371,7 +355,9 @@ def get_available_models(all_versions: bool = False):
             models = [
                 {"value": m["name"], "label": m["name"], "badge": "Local"}
                 for m in data.get("models", [])
-                if not _is_blocked_model(m["name"]) and _ollama_can_chat(m)
+                # az_core.self_check.ollama_can_chat since az_core 1.8.3: this
+                # route carried its own copy of the rule from 2026-12-11.
+                if not _is_blocked_model(m["name"]) and ollama_can_chat(m)
             ]
         except Exception:
             models = []
