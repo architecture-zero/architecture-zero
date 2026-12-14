@@ -344,8 +344,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # Two Pythons (2026-12-01). The package's floor, its requires-python
-      # (3.11): the surfaces build on 3.11 until each moves to the core's
-      # 3.13, and a release they take must install and pass there. Then the
+      # (3.11): the public package promises it to anyone who deploys the core
+      # (our five surfaces are all on 3.13 since 2026-12-12), so a release must
+      # install and pass there; raising the floor is a release's own change. Then the
       # images' 3.13, set up last so it is the job's `python`.
       # backend/tests/test_python_base.py holds both to the files they name.
       - uses: actions/setup-python@v7
