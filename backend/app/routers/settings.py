@@ -375,7 +375,11 @@ def get_available_models(all_versions: bool = False):
             ]
         except Exception:
             models = []
-        groups.append({"provider": "ollama", "label": "Local", "models": models})
+        # A provider with no model to chat with is left out (2026-12-13): an
+        # Ollama holding only the embedder (the VM's, since the Stage 5
+        # cutover) drew an empty "Local" group in every picker.
+        if models:
+            groups.append({"provider": "ollama", "label": "Local", "models": models})
     # Anthropic/OpenAI follow the registry's dormant-until-keyed rule: a
     # configured key activates them, the legacy ENABLE_* flags still can too.
     if "anthropic" in offered:
