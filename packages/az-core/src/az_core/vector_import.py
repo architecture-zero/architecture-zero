@@ -72,7 +72,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from az_core import embedder_stamp
+from az_core import __version__, embedder_stamp
 from az_core.vector_export import FORMAT, FORMAT_VERSION
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED = 0, 1, 2
@@ -82,6 +82,11 @@ EXIT_OK, EXIT_FAILED, EXIT_REFUSED = 0, 1, 2
 TRUST_TIERS = ("system", "curated", "external", "untrusted")
 
 _MAX_RESPONSE_BYTES = 256 * 1024 * 1024
+# Every request names its client. Python's own User-Agent ("Python-urllib/3.x")
+# is refused by Cloudflare's bot rules (403, error 1010) in front of the GPU
+# node, so each import had to pass --header-env User-Agent:... (found at
+# Northwind's cutover, 2026-12-12). A --header-env User-Agent still wins.
+USER_AGENT = f"az-core-vector-import/{__version__}"
 
 
 class Refused(Exception):
@@ -298,6 +303,7 @@ class Embedder:
     def _request(self, method: str, path: str, body=None):
         data = None if body is None else json.dumps(body).encode("utf-8")
         req = urllib.request.Request(self.base + path, data=data, method=method)
+        req.add_header("User-Agent", USER_AGENT)
         req.add_header("Accept", "application/json")
         if data is not None:
             req.add_header("Content-Type", "application/json")
