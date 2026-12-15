@@ -236,9 +236,11 @@ beyond the core and how modules graduate into it.
   bands, answer-layer runs, outside-model holdout authoring, the live-fire
   injection probe), `pull_bases.sh`, which an update runs before it builds
   so the images start from the base images' current releases rather than
-  whatever the host pulled first, and `wait_backend_healthy.sh`, the check an
+  whatever the host pulled first, `wait_backend_healthy.sh`, the check an
   update ends with: it waits for the backend to answer after
-  `docker compose up` and fails if it never does
+  `docker compose up` and fails if it never does, and `hand_over.sh`, which
+  hands the folders the containers write (`hand-over.txt` lists them) to the
+  user they run as
 - `frontend/` - the reference web client (React + Vite, served by nginx)
 - `extractor/` - the locked box every PDF and Word file is parsed in
   (server, per-file worker, the lock checker, its own tests)

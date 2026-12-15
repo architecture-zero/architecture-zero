@@ -200,22 +200,34 @@ write and the health check never passes. Hand the folder over once, with the
 stack stopped, before the first `up` of the new version:
 
     docker compose stop
-    sudo chown -R 10001:10001 backend/data
+    sudo HAND_OVER_TO=10001:10001 bash backend/scripts/hand_over.sh hand-over.txt
     docker compose up -d --build
 
+`hand-over.txt` names what this stack's containers write on the host (here
+`backend/data`), and the script hands everything in it that is not the
+owner's to the owner, printing how many for each. It never follows a
+symbolic link: a link inside the folder is handed over as the link, and what
+it points to stays as it was (a `find ... -exec chown` run as root without
+`-h` would hand over each link's target, wherever it is), and a listed folder
+that is itself a link is refused. Root is never the owner, so as root it
+needs `HAND_OVER_TO`. An account with Docker can run it without `sudo`: it
+then does the same in one throwaway container, which is how a deploy job
+with no `sudo` runs it.
+
 Or run the backend as your own account, so the folder is yours and copying it
-needs no `sudo` (the fleet's own host does this): set the two ids in `.env`,
-which compose reads when it builds, and hand the folder to yourself:
+needs no `sudo`: set the two ids in `.env`, which compose reads when it
+builds, and hand the folder to yourself:
 
     echo "APP_UID=$(id -u)" >> .env
     echo "APP_GID=$(id -g)" >> .env
-    sudo chown -R "$(id -u):$(id -g)" backend/data
+    sudo HAND_OVER_TO="$(id -u):$(id -g)" bash backend/scripts/hand_over.sh hand-over.txt
     docker compose up -d --build
 
 Nothing else needs a hand. The extractor's socket opens to its own group and
 the backend joins that group (`group_add` in `docker-compose.yml`), and the
 frontend still listens on 5173. To go back to an earlier version, hand the
-folder back to root (`sudo chown -R 0:0 backend/data`) before its `up`.
+folder back to root (`sudo chown -R 0:0 backend/data`, a plain `chown`
+because the script never hands anything to root) before its `up`.
 
 ### What the first boot after an update changes
 
@@ -982,7 +994,7 @@ takes both. Copy archives off the machine.
     mkdir backend/data
     sudo tar -xzf "$aside"/backups/az_backup_<timestamp>.tar.gz -C backend/data
     printf '{"restored_at": "%s", "archive": "%s"}\n' "$(date -u +%FT%TZ)" "az_backup_<timestamp>.tar.gz" | sudo tee backend/data/restored.json >/dev/null
-    sudo chown -R "$(stat -c '%u:%g' "$aside")" backend/data
+    sudo HAND_OVER_TO="$(stat -c '%u:%g' "$aside")" bash backend/scripts/hand_over.sh hand-over.txt
     docker compose up -d vectordb
     docker compose exec -T vectordb psql -U az_app -d az_vectors < backend/data/vector-store.sql
     docker compose up -d
@@ -1003,11 +1015,14 @@ embedded store's files, which this version does not read; put the archive
 back on the version it was taken with, then move its store across ("Moving
 the store to Postgres", under "The vector store" below).
 
-**Hand the restored folder back before the restart** (the `chown` line). The
-unpack ran as root, and the backend runs as a user of its own: it could not
-write a database root owns, and would stop at its first write. The folder you
-set aside belongs to that user (the upgrade's hand-over, above), so its owner
-is the one to give everything back to.
+**Hand the restored folder back before the restart** (the `hand_over.sh`
+line). The unpack ran as root, and the backend runs as a user of its own: it
+could not write a database root owns, and would stop at its first write. The
+folder you set aside belongs to that user (the upgrade's hand-over, above), so
+its owner is the one to give everything back to. The script never gives
+anything to root: if the folder set aside is root's, it stops there, before
+the restart, and the owner to name is the backend's user (`10001:10001`, or
+the ids in `.env`).
 
 **Write the restore flag before the restart** (the `printf` line). The
 database in the archive carries its sessions as they were when the archive

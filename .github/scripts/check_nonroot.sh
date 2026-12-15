@@ -1,7 +1,9 @@
 #!/bin/bash
 # The images run as users of their own (2026-11-30, trivy's DS-0002), checked
 # end to end as a deploy runs them: a data folder root made, handed to the
-# backend's user the way a surface's deploy hands it over, the extractor with
+# backend's user the way a surface's deploy hands it over (since 2026-12-15
+# backend/scripts/hand_over.sh, run as this job's user, who has Docker and no
+# sudo, so it hands over in a container of its own), the extractor with
 # its locks, the backend joined to the extractor's group, the frontend in front,
 # and since 2026-12-01 the vector database (the image vectordb/Dockerfile
 # builds, as its own postgres user with no capabilities, as compose runs it)
@@ -10,7 +12,8 @@
 # PASS or FAIL; the exit code is the number of FAILs.
 #
 # Build the backend with a uid other than the extractor's (10001) - the CI
-# step uses 1001:1002, as the fleet's VM does - so the backend reaches the
+# step uses 1001:1002, as a deployment that runs the backend as its own
+# deploy user does - so the backend reaches the
 # socket through the extractor's group and not as its owner; with 10001 the
 # group path is never exercised.
 #
@@ -21,6 +24,7 @@ be="$1"; fe="$2"; ex="$3"; vdb_image="$4"
 uid="${APP_UID:-10001}"; gid="${APP_GID:-10001}"
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 net=nr-net; data=nr-data; sock=nr-sock; vdata=nr-vectordb-data
+list="$(mktemp)"
 fails=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; fails=$((fails + 1)); }
@@ -28,6 +32,7 @@ cleanup() {
   docker rm -f nr-backend nr-extractor nr-frontend nr-vectordb >/dev/null 2>&1
   docker volume rm "$data" "$sock" "$vdata" >/dev/null 2>&1
   docker network rm "$net" >/dev/null 2>&1
+  rm -f "$list"
 }
 cleanup
 trap cleanup EXIT
@@ -35,9 +40,17 @@ docker network create "$net" >/dev/null
 docker volume create "$data" >/dev/null
 docker volume create "$sock" >/dev/null
 docker volume create "$vdata" >/dev/null
-# A data folder made by root, as an existing deployment's is; then the hand-over.
-docker run --rm -v "$data:/d" alpine:3 sh -c 'echo old > /d/from-root.txt'
-docker run --rm -v "$data:/d" alpine:3 chown -R "$uid:$gid" /d
+# A data folder made by root, as an existing deployment's is, with a link in
+# it; then the hand-over, from a list naming that volume. The ownership scan
+# below reads the link as itself, so a chown that followed it (no -h) leaves
+# the link root's and fails there.
+docker run --rm -v "$data:/d" alpine:3 sh -c 'echo old > /d/from-root.txt && ln -s from-root.txt /d/link-from-root'
+printf 'volume:%s\n' "$data" > "$list"
+if HAND_OVER_TO="$uid:$gid" bash "$here/backend/scripts/hand_over.sh" "$list"; then
+  pass "hand_over.sh handed the data folder over"
+else
+  fail "hand_over.sh failed"
+fi
 
 docker run -d --name nr-extractor --network none --read-only --tmpfs /tmp:size=16m \
   --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true \

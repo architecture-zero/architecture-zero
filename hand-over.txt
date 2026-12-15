@@ -1,0 +1,21 @@
+# What this stack's containers write on the host, to be handed to the user
+# they run as by backend/scripts/hand_over.sh (its header says how it reads
+# this file). With the stack stopped, from this folder:
+#
+#   sudo HAND_OVER_TO=10001:10001 bash backend/scripts/hand_over.sh hand-over.txt
+#
+# 10001:10001 is the backend's default user (APP_UID and APP_GID, which
+# docker-compose.yml builds it with); a backend built with other ids takes
+# those. docs/runbook.md, "Upgrading to a non-root backend", says when.
+#
+# Only what a container writes and the host owns is here. The backend's
+# other mounts are read-only (./knowledge, ./docs, eval-questions.json). The
+# extractor's socket volume and the vector store's volume belong to their own
+# images' users, which a new volume takes from the image, and the backend
+# reaches the socket through the extractor's group, never as its owner. The
+# frontend mounts nothing. backend/tests/test_hand_over.py holds this list to
+# the compose file's read-write bind mounts.
+
+# The backend's persistent folder (/app/data): its databases, ingest state
+# and backups.
+backend/data

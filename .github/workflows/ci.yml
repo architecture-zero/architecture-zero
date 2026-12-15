@@ -411,8 +411,9 @@ jobs:
   # environment, and the lister pull_bases.sh calls runs from that copy with
   # no install, reading a checkout it is given. The scripts' own behavior is
   # the tests job's (test_pull_bases.py, test_wait_backend_healthy.py,
-  # test_check_extractor.py), and the image job runs check_extractor.sh
-  # against real boxes.
+  # test_check_extractor.py, test_hand_over.py), and the image job runs
+  # check_extractor.sh against real boxes and hand_over.sh against a real
+  # volume (.github/scripts/check_nonroot.sh).
   core-scripts:
     name: core-scripts action (names the scripts, the lister runs from them)
     runs-on: ubuntu-26.04
@@ -426,7 +427,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for f in wait_backend_healthy.sh pull_bases.sh check_extractor.sh ../../extractor/tests/sample_files.py; do test -f "$AZ_CORE_SCRIPTS/$f"; done
+          for f in wait_backend_healthy.sh pull_bases.sh check_extractor.sh hand_over.sh ../../extractor/tests/sample_files.py; do test -f "$AZ_CORE_SCRIPTS/$f"; done
           bases="$(python3 -I "$AZ_CORE_SCRIPTS/../../packages/az-core/src/az_core/scanned_images.py" --bases --root "$GITHUB_WORKSPACE")"
           echo "$bases"
           test -n "$bases"
@@ -494,11 +495,13 @@ jobs:
         run: docker build ./frontend
       # Every image runs as a user of its own (2026-11-30, trivy's DS-0002),
       # proved end to end as a deploy runs them: a root-made data folder
-      # handed to the backend's user, the backend booted and writing, its log
-      # file there, no permission error, a PDF read through the extractor's
-      # socket as that user, and the frontend serving and proxying as nginx.
-      # The backend is built as 1001:1002, as the fleet's VM builds it, so it
-      # reaches the socket through the extractor's group, not as its owner.
+      # handed to the backend's user (backend/scripts/hand_over.sh, as a
+      # deploy user with Docker and no sudo runs it), the backend booted and
+      # writing, its log file there, no permission error, a PDF read through
+      # the extractor's socket as that user, and the frontend serving and
+      # proxying as nginx. The backend is built as 1001:1002, as a deployment
+      # that runs it as its own deploy user builds it, so it reaches the
+      # socket through the extractor's group, not as its owner.
       # Since 2026-12-01 the vector database too: built from vectordb/, run as
       # its postgres user with no capabilities, the backend signing in to it
       # as a role that is not a superuser and making its tables there.
