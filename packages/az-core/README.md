@@ -56,6 +56,8 @@ And since 1.8.0: `vector_store`, the vector store every backend searches: Postgr
 
 1.8.3 adds no module. `self_check.ollama_can_chat(model)` is the one rule for which of Ollama's models a model picker may offer (each backend's model route carried its own copy since 2026-12-11): `capabilities` decide when Ollama sends them, the name when it does not. `vector_store.FILTER_KEY_MAX` names the longest key a filter may take (64, unchanged), for a backend that builds keys from outside names and used to copy the number. And `vector_import` names its client on every request (`az-core-vector-import/<version>`): common bot rules in front of an embedding server refuse Python's default User-Agent, and a `--header-env User-Agent` still wins.
 
+1.8.4 changes no module here. Its extractor image runs pypdf 7.4.0, past two of pypdf's repository advisories published 2026-12-14 (GHSA-rvrg-hgq3-7xhv, GHSA-897p-rv66-3vvf: large memory use on a crafted file's decoded streams and article threads), which 7.3.1 sat in. The box's memory cap already held each to the one file that carried it.
+
 The deploy scripts every backend runs on its build host (`wait_backend_healthy.sh`,
 `pull_bases.sh`, and since 1.2.0 `check_extractor.sh`) are not in the package:
 they are the core's `backend/scripts/`, which the core-scripts action
