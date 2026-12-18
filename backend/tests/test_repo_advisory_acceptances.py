@@ -19,7 +19,8 @@ FIX:
   - ecdsa's (the Minerva timing attack, every version, no fix; pip-audit's
     PYSEC-2026-1325): no ES* algorithm named and no ecdsa import under app/
   - SQLAlchemy's compiler placeholder injection (GHSA-r8f3-r58r-x62g, below
-    2.0.59; accepted 2026-12-07 until the bump): it needs input in a SQL name
+    2.0.59; accepted 2026-12-07, no longer accepted since the bump to 2.0.59 on
+    2026-12-18, and the guard kept): it needs input in a SQL name
     or an inline value, so none of the options that render or rewrite them
     (schema_translate_map, literal_binds, postgresql_regconfig) named anywhere;
     in a module that imports sqlalchemy, no label, column, table or quoted name

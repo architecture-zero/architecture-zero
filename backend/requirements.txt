@@ -32,7 +32,7 @@ bcrypt==4.2.1
 redis==5.2.1
 pyotp==2.9.0
 qrcode[pil]==7.4.2
-sqlalchemy==2.0.36
+sqlalchemy==2.0.59
 fastembed==0.9.1
 # (setuptools was pinned here from 2026-11-21 to 2026-12-01, at 84.2.1, past
 # the 3.11 base image's 79.0.1, whose vendored jaraco.context and wheel carried
