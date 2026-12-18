@@ -5,7 +5,10 @@ fastapi==0.163.2
 # starlette pinned on its own (2026-11-22): fastapi 0.162 asks only
 # starlette>=0.46.0, no ceiling, so the pin is what holds the line. 1.10.0
 # clears the seven findings 0.41.3 carried (ROADMAP's FastAPI line).
-starlette==1.10.0
+# 1.11.0 (2026-12-18): GHSA-g2cf-gvmv-xqv6, a multipart parser that decoded
+# with the client's charset (punycode is quadratic: one unauthenticated form
+# request could stall a worker). 1.11.0 always decodes UTF-8, latin-1 fallback.
+starlette==1.11.0
 uvicorn[standard]==0.32.1
 requests==2.34.2
 pydantic==2.14.2
