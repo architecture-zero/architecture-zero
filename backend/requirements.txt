@@ -8,7 +8,9 @@ fastapi==0.163.2
 # 1.11.0 (2026-12-18): GHSA-g2cf-gvmv-xqv6, a multipart parser that decoded
 # with the client's charset (punycode is quadratic: one unauthenticated form
 # request could stall a worker). 1.11.0 always decodes UTF-8, latin-1 fallback.
-starlette==1.11.0
+# 1.11.1 (the same day): GHSA-r9ph-x68w-rx5r, the router matched a path with a
+# trailing newline (/admin%0A reached /admin), a bypass for any path rule in front.
+starlette==1.11.1
 uvicorn[standard]==0.32.1
 requests==2.34.2
 pydantic==2.14.2
