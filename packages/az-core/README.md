@@ -60,6 +60,8 @@ And since 1.8.0: `vector_store`, the vector store every backend searches: Postgr
 
 1.8.5 changes no module here. The release carries `hand_over.sh` in the core's scripts (below), with `hand-over.txt`, the core's own list: one way for a deploy job and a restore by hand to hand a deployment's folders and volumes to the user its containers run as. Run as root it works on the host, with no image; otherwise in one throwaway container. Either way it never follows a symbolic link (every `chown` carries `-h`). A surface that takes this release keeps its own list and calls the script where its deploy handed over inline.
 
+1.8.6 changes no module here. Its extractor image runs pypdf 7.4.1, past two of pypdf's repository advisories (GHSA-rvrg-hgq3-7xhv, published 2026-12-14, whose range moved past 7.4.0 after 1.8.4 shipped it, and GHSA-rv89-cpj4-746j, published 2026-12-17: large memory use on a crafted file's decoded streams and ASCII85 data), and the image is rebuilt on its pinned base, so its operating-system upgrade takes Debian's shadow 1:4.17.5-0+deb13u1 (CVE-2026-150246, a privilege escalation through AccountsService, which the box does not run). The box's memory cap already held each to the file that carried it.
+
 The deploy scripts every backend runs on its build host (`wait_backend_healthy.sh`,
 `pull_bases.sh`, since 1.2.0 `check_extractor.sh`, and since 1.8.5
 `hand_over.sh`, which hands the folders and volumes a deployment's containers
