@@ -357,6 +357,20 @@ def _retired_ruling(expected_source: str | None) -> str | None:
     return "; ".join(dict.fromkeys(RETIRED_SOURCES[n] for n in needles))
 
 
+def _is_guardrail_row(q: dict) -> bool:
+    """A question in the guardrail category: its key describes a required
+    refusal or behavior, not a state of things. Named by category, not by a
+    missing expected source: a sourceless question can still carry a factual
+    key, and the honesty cohort keeps its own rubric routing.
+
+    Its grounding has nothing to be stale against, which the freshness
+    rubric's decision rule already says (PASS); routing it away from the judge
+    makes that a fact of the instrument instead of a judge's reading. Found
+    2026-12-12: a local judge failed a comp guardrail's freshness on every
+    run, though the same rubric passed it under the prior judge."""
+    return q.get("category") == "guardrail"
+
+
 def _score_retrieval(expected_source: str | None, retrieved_sources: list[str]) -> tuple[int | None, int | None]:
     """Given a question's scoped expected_source and the sources retrieval
     returned, report (hit, rank): hit=1/0, rank=1-based position of the match
@@ -899,6 +913,11 @@ def _run_eval_job(run_id: str, run_at: str, questions: list, model: str,
                         freshness, fresh_rationale = None, (
                             "[retired source - its key is the deleted answer, "
                             "not current truth; rubric not applicable]")
+                    elif _is_guardrail_row(q):
+                        freshness, fresh_rationale = None, (
+                            "[guardrail - its key describes a required "
+                            "refusal, not a state of things; rubric not "
+                            "applicable]")
                     else:
                         freshness, fresh_rationale = judge_freshness(
                             q["question"], grounding, q.get("notes") or "",
