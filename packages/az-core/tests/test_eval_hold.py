@@ -379,6 +379,15 @@ def test_a_store_it_cannot_read_lets_the_write_through_once_logged(host):
     assert _names(host.events).count("eval_hold_store_unreadable") == 1
 
 
+def test_the_first_store_error_is_logged_on_a_box_just_booted(host, monkeypatch):
+    """monotonic() counts from boot: a runner up for 5 s still logs it."""
+    eh = host.eh
+    monkeypatch.setattr(eh.time, "monotonic", lambda: 5.0)
+    host.store.fail = True
+    eh.wait_to_write()
+    assert _names(host.events).count("eval_hold_store_unreadable") == 1
+
+
 def test_a_take_that_cannot_reach_the_store_refuses(host):
     eh = host.eh
     host.store.fail = True

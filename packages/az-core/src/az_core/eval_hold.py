@@ -122,7 +122,9 @@ _mine: dict | None = None
 _beat_stop: threading.Event | None = None
 _stamp_lock = threading.Lock()
 _last_stamp = 0.0
-_last_store_error = 0.0
+# Minus infinity, not 0: monotonic() counts from boot, and a box less than a
+# minute up would otherwise never log its first store error.
+_last_store_error = float("-inf")
 
 
 def _thread_name() -> str:
