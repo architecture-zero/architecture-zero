@@ -298,9 +298,6 @@ _ALLOWED_UNCALLED = {
         "the no-password sentinel an SSO door stamps; this surface has no SSO "
         "yet and the rule rides so a port inherits it (the comment above "
         "UNUSABLE_PASSWORD_PREFIX)",
-    "app/state_store.py:put_if_absent":
-        "the single-use primitive an SSO door burns its one-time state with; "
-        "this surface has no SSO door yet",
 }
 
 
