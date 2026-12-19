@@ -23,6 +23,13 @@ os.environ["CORS_ORIGIN"] = "*"
 # session-scoped client boots the app: off here, so a long suite never runs a
 # probe pass mid-test. test_self_check.py drives the loop itself.
 os.environ["SELF_CHECK_INTERVAL_SECONDS"] = "0"
+# The eval hold (az_core.eval_hold, 2026-12-19): a pass waits for a quiet
+# corpus, and many tests write rows and start a run in the same breath. No
+# quiet window and no stamp throttle here; test_eval_hold_wiring.py sets the
+# ones it pins. A writer that waits re-reads the hold every 20 ms.
+os.environ.setdefault("EVAL_HOLD_QUIET_SECONDS", "0")
+os.environ.setdefault("EVAL_HOLD_STAMP_EVERY_SECONDS", "0")
+os.environ.setdefault("EVAL_HOLD_POLL_SECONDS", "0.02")
 # Nor does the boot's background sync run (2026-10-29): the session client's
 # startup launched it in executor threads - the SQL-only stages, the vector
 # store's boot read, the knowledge and docs syncs with their orphan prunes, the help

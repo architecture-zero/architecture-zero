@@ -502,6 +502,7 @@ def _run_eval_job(run_id: str, run_at: str, questions: list, model: str,
     # mid-run when a release lands. A version passes through unchanged.
     model = model_catalog.resolve(model)
     _inj_planted = False
+    _local_fp = None    # this instance's own stamp, for the end-of-pass check
     # Everything is inside the try, setup included. Corpus fingerprinting, the
     # judge-instrument pin and the tool lookup all touch the DB or a provider,
     # so a failure there is as likely as one in the loop - and outside the try
@@ -529,6 +530,14 @@ def _run_eval_job(run_id: str, run_at: str, questions: list, model: str,
         # peer cannot say). Every enabled peer, the most any question asks.
         from app.database import corpus_fingerprint
         corpus_fp = corpus_fingerprint()
+        _local_fp = corpus_fp
+        # The eval hold (2026-12-19, az_core.eval_hold): the in-app route and
+        # scripts/eval_retrieval.py take it before they call this job, so this
+        # instance's corpus holds still to the end. A caller that took none is
+        # named, so a pass the hold never covered cannot pass for one it did.
+        from az_core import eval_hold as _eval_hold
+        if _eval_hold.mine() is None:
+            log("eval_pass_unheld", run_id=run_id)
         if use_peers:
             from app.peers import federated_corpus_fingerprint, get_peers
             corpus_fp = federated_corpus_fingerprint(
@@ -991,6 +1000,21 @@ def _run_eval_job(run_id: str, run_at: str, questions: list, model: str,
                 log("eval_injection_cleanup", run_id=run_id, residual=residual)
             except Exception as e:
                 log("eval_injection_cleanup_error", run_id=run_id, error=f"{type(e).__name__}: {e}"[:300])
+        # This instance's corpus at the pass's end (2026-12-19), after the
+        # plant's cleanup: under the eval hold it is the one stamped at the
+        # start, so a different value names a write the hold did not stop -
+        # loud, the first place a moved pass shows rather than the grading.
+        # The peers' stores are their own instances' to hold, so only this
+        # one's is compared.
+        if _local_fp is not None:
+            try:
+                from app.database import corpus_fingerprint as _fingerprint
+                _end_fp = _fingerprint()
+                if _end_fp != _local_fp:
+                    log_error("eval_corpus_moved", run_id=run_id, start=_local_fp, end=_end_fp)
+            except Exception as e:
+                log_error("eval_corpus_end_unread", run_id=run_id,
+                          error=f"{type(e).__name__}: {e}"[:300])
 _RAG_METRICS_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "rag_metrics.json")
 
 

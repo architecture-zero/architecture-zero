@@ -17,6 +17,7 @@ from app.rag_config import (
     derive_trust, department_key,
 )
 from az_core import embedder_stamp
+from az_core import eval_hold as _eval_hold
 from az_core.env_num import env_float, env_int
 from az_core.vector_store import PgVectorClient, check_records
 
@@ -235,9 +236,19 @@ def store_write_lock():
     (The handle re-fetch that writers made under this lock from 2026-11-30,
     _current, went with the boot rebuild on 2026-12-01: nothing in the app
     drops and re-makes a collection any more, so a handle cannot outlive its
-    collection between a writer's embed and its write.)"""
-    with _STORE_WRITE_LOCK:
-        yield
+    collection between a writer's embed and its write.)
+
+    THE EVAL HOLD (2026-12-19, az_core.eval_hold): every take is inside
+    corpus_write(), entered BEFORE the lock, so a writer that waits out an
+    eval pass holds no lock the pass could need (its injection cohort's plant
+    writes through here, from the pass's own exempt thread). A nested take
+    never waits (it holds the lock, and waiting there would stall the pass's
+    plant behind it); it stamps instead. A request thread is refused
+    (EvalHoldActive, answered 409 in main.py) rather than kept waiting. The
+    three deletes take no lock, so each runs inside corpus_write() alone."""
+    with _eval_hold.corpus_write():
+        with _STORE_WRITE_LOCK:
+            yield
 
 
 GLOBAL_COLLECTION = "knowledge_base"
@@ -1823,10 +1834,11 @@ def delete_source(source: str, department: str | None = None):
     col = _existing_collection(department)
     if col is None:
         return  # nothing to delete from, and asking must not create one
-    results = col.get(where={"source": source}, include=["metadatas"])
-    if results["ids"]:
-        col.delete(ids=results["ids"])
-        _invalidate_lexical_index(col.name)
+    with _eval_hold.corpus_write():     # no lock: store_write_lock says why
+        results = col.get(where={"source": source}, include=["metadatas"])
+        if results["ids"]:
+            col.delete(ids=results["ids"])
+            _invalidate_lexical_index(col.name)
 
 
 def delete_file_chunks(source: str, department: str | None = None) -> int:
@@ -1842,11 +1854,12 @@ def delete_file_chunks(source: str, department: str | None = None) -> int:
     col = _existing_collection(department)
     if col is None:
         return 0  # nothing to delete from, and asking must not create one
-    results = col.get(where={"$and": [{"source": source}, {"from_file": "true"}]},
-                      include=["metadatas"])
-    if results["ids"]:
-        col.delete(ids=results["ids"])
-        _invalidate_lexical_index(col.name)
+    with _eval_hold.corpus_write():     # no lock: store_write_lock says why
+        results = col.get(where={"$and": [{"source": source}, {"from_file": "true"}]},
+                          include=["metadatas"])
+        if results["ids"]:
+            col.delete(ids=results["ids"])
+            _invalidate_lexical_index(col.name)
     return len(results["ids"])
 
 
@@ -1887,8 +1900,9 @@ def delete_documents(ids: list[str], department: str | None = None):
     col = _existing_collection(department)
     if col is None:
         return  # nothing to delete from, and asking must not create one
-    col.delete(ids=ids)
-    _invalidate_lexical_index(col.name)
+    with _eval_hold.corpus_write():     # no lock: store_write_lock says why
+        col.delete(ids=ids)
+        _invalidate_lexical_index(col.name)
 
 
 def _department_partition() -> tuple[list[str], list[str]]:

@@ -45,6 +45,14 @@ Operational notes:
 - This imports app.eval_runner and app.runtime_config, never app.main: the
   app's import-time steps and its memory stay out of the probe's process.
   Schedulers belong in startup events, which only fire under the real server.
+- THE EVAL HOLD (2026-12-19, az_core.eval_hold): the whole run, every pass of
+  a --repeat pair included, holds the corpus. It starts only once the corpus
+  has gone a minute without a write (never mid-sync), waiting up to
+  EVAL_HOLD_WAIT_SECONDS (1800) and saying why once a minute; while it runs,
+  every corpus write in the backend waits for it and goes on after. Exit 4: the
+  hold was not taken (another pass held it, or the corpus never went quiet)
+  and nothing ran. Without it, a sync that ingested a small edit during the
+  first pass of a pair split the pair across two corpus fingerprints.
 """
 import argparse
 import math
@@ -952,12 +960,28 @@ def main():
     return 0 if out else 2
 
 
+def _held_main() -> int:
+    """main() under the eval hold (the module docstring's last note): taken
+    before any pass stamps its corpus, given back however the run ends."""
+    from az_core import eval_hold
+    from az_core.env_num import env_int
+    holder = ("scripts/eval_retrieval.py " + " ".join(sys.argv[1:])).strip()
+    try:
+        with eval_hold.hold(holder, wait_seconds=env_int("EVAL_HOLD_WAIT_SECONDS", "1800"),
+                            say=print):
+            print(f"eval hold: taken ({holder}); corpus writes wait until this run ends")
+            return main()
+    except eval_hold.HoldRefused as e:
+        print(f"ABORT: the eval hold was not taken ({e}). Nothing ran.")
+        return 4
+
+
 if __name__ == "__main__":
     if not _acquire_lock():
         sys.exit(3)
     try:
         sys.stdout = _Tee(REPORT_PATH)
-        rc = main()
+        rc = _held_main()
     finally:
         try:
             os.remove(LOCK_PATH)

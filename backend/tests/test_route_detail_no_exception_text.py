@@ -22,7 +22,9 @@ the scan reads one expression. The behaviour tests below cover the two sites
 this change closed.
 """
 import ast
+import importlib.util
 import logging
+import pathlib
 
 import pytest
 from fastapi import HTTPException
@@ -35,7 +37,18 @@ _OWN_SENTENCE = {
     "ExtractError": "app/text_extract.py",
     "JobQueueFull": "app/jobs.py",
     "PeerURLRefused": "app/peers.py",
+    # A shared package's refusal is named by its module. Every HoldRefused is
+    # a sentence az_core.eval_hold wrote; the one part an error lends it is
+    # the error's type name.
+    "HoldRefused": "az_core.eval_hold",
 }
+
+
+def _home(rel: str) -> pathlib.Path:
+    """A path under backend/, or a dotted module (a shared package's)."""
+    if "/" in rel:
+        return APP.parent / rel
+    return pathlib.Path(importlib.util.find_spec(rel).origin)
 
 # Calls and attributes whose answer is not the exception's words.
 _SAFE_CALLS = {"type", "isinstance", "len", "id", "bool", "hasattr"}
@@ -128,7 +141,7 @@ def test_no_own_refusal_carries_another_exceptions_words():
 
 def test_the_own_refusals_are_defined_where_named():
     for cls, rel in _OWN_SENTENCE.items():
-        tree = ast.parse((APP.parent / rel).read_text(encoding="utf-8"))
+        tree = ast.parse(_home(rel).read_text(encoding="utf-8"))
         assert any(isinstance(n, ast.ClassDef) and n.name == cls for n in ast.walk(tree)), (cls, rel)
 
 

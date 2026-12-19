@@ -38,6 +38,7 @@ from app.database import (add_document, list_sources, delete_source,
                           department_name_refusal, store_write_lock,
                           _prepare_chunk, _write_chunk)
 from az_core.vector_store import check_records
+from az_core import eval_hold as _eval_hold
 from app.db import get_session
 from app.ingest_sync import (KNOWLEDGE_DIR, _sync_knowledge_dir, _sync_docs,
                              _prune_orphan_docs, _prune_orphan_knowledge,
@@ -158,6 +159,9 @@ def admin_release_quarantine(item_id: QuarantineItemId,
     from app.permissions import is_owner
     if not is_owner(current_user):
         raise HTTPException(status_code=403, detail="Only the owner can release quarantined content.")
+    # While an eval pass holds the corpus (az_core.eval_hold, 2026-12-19):
+    # refused before any work, 409.
+    _eval_hold.refuse_writes()
     from app.models import QuarantinedDoc
     from app.corpus_scan import finding_types
     with get_session() as db:
@@ -487,6 +491,7 @@ def ingest(request: IngestRequest, current_user: dict = Depends(require_permissi
     _check_department_write(current_user, request.department or "general")
     _refuse_unstorable_department(request.department)
     _refuse_unstorable_record(request)
+    _eval_hold.refuse_writes()    # an eval pass holds the corpus: 409 before any work
     # An id a system writer holds is refused at the door (2026-10-29). The
     # knowledge file sync and the system records write content-addressed ids
     # (md5 of department, source and chunk text) and skipped an id already
@@ -608,6 +613,7 @@ def get_sources(department: str | None = None, current_user: dict = Depends(requ
 
 @router.post("/api/kb/sync")
 def kb_sync(current_user: dict = Depends(require_permission("manage_kb"))):
+    _eval_hold.refuse_writes()    # an eval pass holds the corpus: 409 before any stage runs
     from datetime import datetime, timezone
     from app.system_records import sync_system_records
     # Records last, same order as boot: they report corpus counts, which are
@@ -719,6 +725,7 @@ def remove_source(source: str, department: str | None = None, current_user: dict
     # was.
     _check_department_write(current_user, department or "general",
                             action="delete from")
+    _eval_hold.refuse_writes()    # an eval pass holds the corpus: 409 before the lock
     # Under the source's lock (ingest_sync._source_lock): a delete landing
     # mid-upload of the same source took the chunks written so far and left
     # the rest of the file indexed behind it.
@@ -782,6 +789,7 @@ def _ingest_upload(name: str, ext: str, data: bytes, department: str,
     """Everything upload_file does after the body is read, on a worker thread.
     What it answers - the quarantine row, an HTTPException, the queued or the
     ingested payload - reaches the caller unchanged through run_in_threadpool."""
+    _eval_hold.refuse_writes()    # an eval pass holds the corpus: 409 before extraction
     # Shared extractor - a file type behaves identically whether it arrives
     # by upload or any future batch path.
     from app.text_extract import (PARSER_MISSING_DETAIL, ExtractError,
@@ -996,6 +1004,8 @@ def prune_orphans_endpoint(dry_run: bool = Query(False), force: bool = Query(Fal
     WOULD go and removes nothing; force lifts the knowledge prune's cap
     (_KNOWLEDGE_PRUNE_CAP) for a deliberate mass removal - the startup sync
     refuses one larger than that."""
+    if not dry_run:
+        _eval_hold.refuse_writes()    # an eval pass holds the corpus: 409
     docs = _prune_orphan_docs(dry_run=dry_run)
     know = _prune_orphan_knowledge(force=force, dry_run=dry_run)
     out = {"deleted": docs["deleted"] + know["deleted"],

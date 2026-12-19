@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app import runtime_config
+from az_core import eval_hold as _eval_hold
 from app.db import get_session
 from app.eval_runner import (EVAL_SEED_PATH, _DEFAULT_EVAL_QUESTIONS,
                              sync_eval_questions_from_seed, _eval_runs,
@@ -232,6 +233,17 @@ def _parse_retrieved(raw: str | None) -> list[dict]:
         return []
     return [{"source": x.get("source"), "score": x.get("score")} if isinstance(x, dict)
             else {"source": x, "score": None} for x in data]
+def _run_held_eval_job(*args) -> None:
+    """The in-app pass on its own thread, exempt from its own hold (its
+    injection plant writes the corpus), giving back the hold run_evals took
+    however the job ends (az_core.eval_hold)."""
+    try:
+        with _eval_hold.exempt():
+            _run_eval_job(*args)
+    finally:
+        _eval_hold.release()
+
+
 @router.post("/api/admin/evals/run")
 def run_evals(body: EvalRunRequest, current_user: dict = Depends(require_owner)):
     """Kick off a background eval run and return immediately (poll
@@ -298,13 +310,26 @@ def run_evals(body: EvalRunRequest, current_user: dict = Depends(require_owner))
                       "expected_source": r.expected_source, "notes": r.notes,
                       "as_level": r.as_level, "holdout": r.holdout or 0,
                       "setup_turns": r.setup_turns} for r in rows]
-    _eval_runs[run_id] = {"total": len(questions), "done": 0, "complete": False, "run_at": run_at}
-    threading.Thread(
-        target=_run_eval_job,
-        args=(run_id, run_at, questions, model, body.use_rag, body.n_results, body.retrieval_only,
-              body.use_peers),
-        daemon=True,
-    ).start()
+    # The eval hold (2026-12-19, az_core.eval_hold): the corpus holds still
+    # while this pass runs, and the pass starts only on a quiet corpus - never
+    # mid-sync, never beside another pass (a script's included). Taken last,
+    # after every refusal above, so nothing between the take and the thread
+    # can leave it held; the thread gives it back however the job ends.
+    try:
+        _eval_hold.take(f"in-app eval run {run_id}")
+    except _eval_hold.HoldRefused as e:
+        raise HTTPException(status_code=409, detail=f"The eval did not start: {e}.")
+    try:
+        _eval_runs[run_id] = {"total": len(questions), "done": 0, "complete": False, "run_at": run_at}
+        threading.Thread(
+            target=_run_held_eval_job,
+            args=(run_id, run_at, questions, model, body.use_rag, body.n_results, body.retrieval_only,
+                  body.use_peers),
+            daemon=True,
+        ).start()
+    except BaseException:
+        _eval_hold.release()
+        raise
     return {"run_id": run_id, "run_at": run_at, "total": len(questions), "status": "running"}
 
 

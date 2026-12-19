@@ -33,6 +33,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from az_core import access_log
+from az_core import eval_hold as _eval_hold
 from app.auth import AuthMiddleware
 from az_core.body_limit import BodySizeLimit
 from app.jwt_auth import door_guard, permission_guard
@@ -149,6 +150,19 @@ async def _number_out_of_range(request: Request, exc: OverflowError):
     log("request_number_out_of_range", method=request.method,
         route=getattr(route, "path", "(no route)"))
     return JSONResponse(status_code=400, content={"detail": NUMBER_OUT_OF_RANGE})
+
+
+# The eval hold (2026-12-19, az_core.eval_hold): a corpus write on a request
+# thread while an eval pass holds the corpus is refused, not kept waiting for
+# the length of the pass. The routes that write ask before any work
+# (refuse_writes); this answers the same 409 for a write any other route
+# reaches, so none can hang or end in a 500.
+@app.exception_handler(_eval_hold.EvalHoldActive)
+async def _eval_hold_active(request: Request, exc: _eval_hold.EvalHoldActive):
+    route = request.scope.get("route")
+    log("corpus_write_refused_eval_hold", method=request.method,
+        route=getattr(route, "path", "(no route)"))
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 # The peer door's request ceiling (2026-11-16, the security read of the POST
 # door): a peer's question rides a POST body, held to PEER_QUERY_MAX_BYTES by
 # the asker and clipped to it at the door, so a body past 64 KiB - what

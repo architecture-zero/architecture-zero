@@ -106,7 +106,9 @@ def test_eval_job_stamps_one_corpus_on_every_row(monkeypatch):
 
     assert len(stamps) == 3
     assert set(stamps) == {"src=2;chunks=637;sha=deadbeefcafe"}
-    assert len(calls) == 1, "fingerprint must be computed once per run, not per question"
+    # Once for the rows, and once at the end to see whether the corpus moved
+    # under the pass (eval_corpus_moved, 2026-12-19); never once per question.
+    assert len(calls) == 2, "fingerprint must be read once per run and once at its end, not per question"
 
 
 def test_seed_sync_adds_updates_and_preserves(client, admin_headers, tmp_path, monkeypatch):
