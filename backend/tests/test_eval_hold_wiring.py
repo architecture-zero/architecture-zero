@@ -25,7 +25,6 @@ test that pins the quiet corpus sets its own.
 """
 import os
 import pathlib
-import socket
 import sys
 import threading
 import time
@@ -43,10 +42,13 @@ BACKEND = pathlib.Path(__file__).resolve().parents[1]
 
 
 def _hold_elsewhere(holder="scripts/eval_retrieval.py --answers --repeat 2"):
-    """A live hold another process on this host holds (the parent: alive)."""
+    """A live hold another process holds. It names another host, which the
+    package leaves to its expiry: in the production image pytest is the
+    container's PID 1, its parent pid 0, and a same-host hold naming pid 0
+    reads as a process that is gone (found 2026-12-19 in a gate run)."""
     now = time.time()
     state_store.put(eval_hold.HOLD_KEY,
-                    {"holder": holder, "token": "t-other", "host": socket.gethostname(),
+                    {"holder": holder, "token": "t-other", "host": "another-host",
                      "pid": os.getppid(), "taken_at": now, "beat_at": now}, ttl=300)
 
 
