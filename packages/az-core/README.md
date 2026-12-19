@@ -15,6 +15,7 @@ these modules is one change here and a version bump in each backend.
 | `pii` | the PII patterns and the streaming answer filter |
 | `access_log` | drops query strings from uvicorn's access log |
 | `restore_flag` | a database a restore put back keeps no session |
+| `eval_hold` | while an eval pass runs, the knowledge base holds still (since 1.9.0) |
 
 Two more serve a repository's files and its CI rather than a running backend
 (since 1.1.0). They import nothing from a host:
@@ -62,6 +63,8 @@ And since 1.8.0: `vector_store`, the vector store every backend searches: Postgr
 
 1.8.6 changes no module here. Its extractor image runs pypdf 7.4.1, past two of pypdf's repository advisories (GHSA-rvrg-hgq3-7xhv, published 2026-12-14, whose range moved past 7.4.0 after 1.8.4 shipped it, and GHSA-rv89-cpj4-746j, published 2026-12-17: large memory use on a crafted file's decoded streams and ASCII85 data), and the image is rebuilt on its pinned base, so its operating-system upgrade takes Debian's shadow 1:4.17.5-0+deb13u1 (CVE-2026-150246, a privilege escalation through AccountsService, which the box does not run). The box's memory cap already held each to the file that carried it.
 
+1.9.0 adds `eval_hold`: while an eval pass runs, the knowledge base holds still, so a pair of passes measures one corpus. Until then nothing held ingestion during a pass, and a pair was lost to a sync that ingested two small edits during its first pass (two corpus fingerprints). A pass takes the hold (`take`, or `hold()` around a script's whole run, which can wait for a busy corpus) only once the corpus has gone `EVAL_HOLD_QUIET_SECONDS` (60) without a write, so it never starts in the middle of a sync, and gives it back when it ends. The hold is one row in the backend's own state store, so the backend's threads, a script run beside it and a deploy step (`python -m az_core.eval_hold status`) read one answer. A backend runs every corpus write inside `corpus_write()`, and enters it before any lock it takes around a write. The outermost one on a thread asks the hold: a writer on a background thread waits there, holding no lock, while a pass holds the corpus and goes on after, nothing dropped. One inside another never waits (its thread may hold a lock the pass needs) but stamps the write time, so a long write keeps the corpus from reading quiet; a request thread or the event loop is refused with `EvalHoldActive`, which the backend answers 409, and a route that writes asks `refuse_writes()` before it starts. The pass's own thread is `exempt()`. A writer stamps before it reads the hold a second time and the take reads the stamp after it lands the hold, so a write and a take never both miss each other. A dead pass frees the corpus by itself: the holder beats, the row expires `EVAL_HOLD_TTL_SECONDS` (300) after its last beat, and a hold whose process is gone is cleared on the next read. Writers fail open on a store they cannot read (logged); a take fails closed. The module reads the backend's `app.state_store` (`get`, `put`, `put_if_absent`, `update`), which the host contract now lists.
+
 The deploy scripts every backend runs on its build host (`wait_backend_healthy.sh`,
 `pull_bases.sh`, since 1.2.0 `check_extractor.sh`, and since 1.8.5
 `hand_over.sh`, which hands the folders and volumes a deployment's containers
@@ -90,8 +93,8 @@ deployment with the next release. The core itself builds the extractor from
 
 ## The host contract
 
-The first nine modules run inside a backend and use some of that backend's own modules
-by name (its logger, metrics, alerting, settings and database).
+The first nine modules, and `eval_hold` since 1.9.0, run inside a backend and use some of that
+backend's own modules by name (its logger, metrics, alerting, settings, database and state store).
 `az_core/host_contract.py` lists every one. A backend calls
 `az_core.host_contract.check()` at startup and in its tests; it raises, naming
 each missing entry, when the backend does not offer one. The package's own

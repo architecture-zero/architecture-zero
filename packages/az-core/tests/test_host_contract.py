@@ -77,9 +77,10 @@ def _all_uses():
     return total
 
 
-def test_the_package_holds_the_nine_modules():
+def test_the_package_holds_the_backend_modules():
+    # The nine that came here byte for byte (1.0.0), and the eval hold (1.9.0).
     assert [p.stem for p in _backend_modules()] == sorted([
-        "access_log", "body_limit", "boot_history", "closing_stream",
+        "access_log", "body_limit", "boot_history", "closing_stream", "eval_hold",
         "model_catalog", "pii", "restore_flag", "self_check", "turn_guard"])
 
 

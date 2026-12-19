@@ -28,6 +28,7 @@ HOST = {
     "app.models": (),
     "app.providers": ("_anthropic_headers", "get_provider_config"),
     "app.runtime_config": ("_DATA_DIR",),
+    "app.state_store": ("get", "put", "put_if_absent", "update"),
 }
 
 # Names a module reads only behind hasattr(): some backends offer them, some
