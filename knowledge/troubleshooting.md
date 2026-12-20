@@ -235,6 +235,25 @@ would measure a half-ingested index and produce a plausible-looking wrong
 number. Wait for the startup_sync_done lines in the backend logs, then
 retry. This guard exists because half-corpus numbers look real.
 
+## The evaluation refused to run: "The eval did not start: ..."
+
+An evaluation holds the knowledge base still while it measures, so a pair
+of passes measures one corpus. The sentence after the colon says why this
+one could not take the hold: another pass already holds it (named, with
+how long), or the corpus was written in the last 60 seconds (a sync or an
+upload is still landing). Wait for the other pass to end, or for the
+corpus to go quiet, then retry. `python -m az_core.eval_hold status`
+inside the backend container says who holds it. A pass whose process died
+frees it within 300 seconds.
+
+## An upload or ingest answered 409: "An eval pass is running"
+
+While an evaluation runs, the knowledge base takes no writes from a
+request: an upload, an ingest or a source delete is refused before it
+changes anything, and nothing is lost. Retry when the pass has finished.
+Background work (the queued ingest) is not refused: it waits and goes on
+by itself once the pass ends.
+
 ## The evaluation refused to run: "same provider family - self-graded"
 
 The answer model and the judge model resolve to the same provider family,

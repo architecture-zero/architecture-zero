@@ -1366,6 +1366,19 @@ circuit) or whose store cannot search fails it with the reason. Without the
 flag a source only a peer holds reads MISSING, and the peers not asked are
 named. The retrieval-only pass reads this instance's own store alone and
 says so when peers are enabled.
+While a pass measures, the knowledge base holds still (`az_core.eval_hold`,
+since az_core 1.9.0), so a pair of passes measures one corpus. The in-app
+run and `eval_retrieval.py` take the hold only once the corpus has gone
+`EVAL_HOLD_QUIET_SECONDS` (60) without a write. The in-app run answers 409
+("The eval did not start: ...") when it cannot take it; the script waits
+for it up to `EVAL_HOLD_WAIT_SECONDS` (1800), then exits 4 with nothing
+run. While the hold is taken, a corpus write on a background thread (the
+queued ingest) waits and goes on after, and one a request makes (an
+upload, `POST /api/ingest`, a source delete) answers 409. The pass gives
+the hold back when it ends; one whose process died frees it within
+`EVAL_HOLD_TTL_SECONDS` (300). To read it:
+`docker compose exec backend python -m az_core.eval_hold status` prints
+`EVAL_HOLD free`, `EVAL_HOLD held by ...` or `EVAL_HOLD unknown`.
 After any change to a judge rubric prompt, recalibrate before it grades real
 rows: `docker compose exec backend python scripts/judge_calibration.py` runs
 planted pass and fail cases for every rubric (one judge call each) and exits
