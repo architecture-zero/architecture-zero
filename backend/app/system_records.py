@@ -56,9 +56,10 @@ from app.database import (add_documents_batch, delete_documents, get_source_rows
                           corpus_fingerprint, list_injection_flagged_sources)
 from app.logger import log, log_error
 
-# Owner clearance, and a FLOOR department - always added to a cleared caller's
-# candidate pool regardless of query shape, which is what a status record needs
-# (a chunk cannot be lifted to the front if it never entered the pool).
+# Owner clearance, and a FLOOR department: searched on every question a cleared
+# caller asks, whatever its shape. A search, not a place in the pool - among many
+# internal chunks a record can still miss it (rag_config.FLOOR_DEPARTMENTS), and a
+# chunk cannot be lifted to the front if it never entered the pool.
 # Deliberately not `general`: that floor is world-readable within the app, and a
 # world-readable status record would put two prompt blocks in direct conflict -
 # the non-owner rules forbid recounting internal metrics even when they appear

@@ -588,9 +588,10 @@ def retrieve(query: str, department: str | None = None, top_k: int | None = None
         departments += [d for d in route_departments(query) if d not in departments]
         # FLOOR: always add the "always-on" departments this level is cleared for
         # (the internal `restricted` docs), independent of query shape - the way
-        # query_similar always queries the general/global collection. This keeps a
-        # higher tier's recall over the internal docs identical to an ungated
-        # corpus, while lower tiers never get the collection queried at all.
+        # query_similar always queries the general/global collection. A cleared
+        # caller's every question searches it; lower tiers never get the
+        # collection queried at all. A search, not a place for any one record:
+        # rag_config.FLOOR_DEPARTMENTS says what that costs.
         # history stays routing-only (added above), never floored - its size would
         # crowd the pool even for Owner.
         departments += [d for d in FLOOR_DEPARTMENTS

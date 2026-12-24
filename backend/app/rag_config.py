@@ -122,10 +122,14 @@ DEPARTMENT_DEFAULT_MIN_LEVEL = 3  # fail-closed: an unlisted department is Owner
 
 # FLOOR departments are ALWAYS added to the candidate pool for a caller
 # cleared to read them (subject to the level gate), independent of query
-# shape - the way `general` is always queried. `restricted` is floored so a
-# higher tier's recall over internal docs matches what an ungated corpus
-# would give them. `history` is deliberately NOT floored - it stays
-# routing-only (its size would crowd the pool even for Owner).
+# shape - the way `general` is always queried. `restricted` is floored so the
+# internal docs are searched on every question a cleared caller asks. That
+# promises the collection a search, not a record a place: each collection
+# returns only its own nearest chunks, so a record moved from a small
+# collection into a large one can drop out for the very caller still cleared
+# to read it. Measure recall after a move. `history` is deliberately NOT
+# floored - it stays routing-only (its size would crowd the pool even for
+# Owner).
 FLOOR_DEPARTMENTS: list[str] = ["restricted"]
 
 

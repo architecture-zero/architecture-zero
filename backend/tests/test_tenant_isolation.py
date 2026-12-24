@@ -425,8 +425,9 @@ def test_eval_job_runs_question_at_its_as_level(monkeypatch):
 # The lesson behind `restricted`: the operational story DUPLICATES out of the
 # session log into other internal docs (plans, runbooks, audits). Gating only
 # the log leaves the copies world-readable - so the whole internal/ subtree is
-# `restricted` (Owner-only), floored into the pool for Owner so recall is
-# unchanged, gated for lower tiers.
+# `restricted` (Owner-only), floored so a cleared caller's every question
+# searches it (a search, not a place: rag_config.FLOOR_DEPARTMENTS), gated for
+# lower tiers.
 from app.rag_config import dept_for_source
 
 
