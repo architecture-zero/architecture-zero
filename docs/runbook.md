@@ -1356,6 +1356,10 @@ pairs). The run refuses to start while the boot ingest is still embedding,
 so a fresh deploy measures a whole corpus, never a half-ingested one.
 Deeper measurement (A/B arms, noise bands) lives in
 `backend/scripts/eval_retrieval.py` - run it inside the container.
+A question about one entry of a dated log (a `## YYYY-MM-DD` heading per entry)
+names the entry in its expected source, `work-log.md@2026-07-21`, a span,
+`@2026-07-01..2026-07-31`, or `@recent:7`; keyed to the file alone, any entry
+retrieved scores a hit, a later note about the same question included.
 Its pre-flight refuses to count a run whose expected sources it cannot see.
 Its answer pass reads this instance alone unless it is run with
 `--answers --use-peers` (the in-app run's `use_peers`): then the pass asks

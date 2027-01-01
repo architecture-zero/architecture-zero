@@ -150,11 +150,25 @@ def sync_eval_questions(current_user: dict = Depends(require_owner)):
     return result
 
 
+def _expected_source_refusal(expected_source: str | None) -> str | None:
+    """Why a date qualifier cannot be read, or None. Asked when a question is
+    saved: the scorer raises on one, which would surface as an errored row in
+    the middle of a paid run."""
+    from app.eval_runner import _needle_windows
+    try:
+        _needle_windows(expected_source)
+    except ValueError:
+        return ("expected_source: a date after @ is @YYYY-MM-DD, "
+                "@YYYY-MM-DD..YYYY-MM-DD or @recent:N.")
+    return None
+
+
 @router.post("/api/admin/evals/questions")
 def create_eval_question(body: EvalQuestionIn, current_user: dict = Depends(require_owner)):
     from app.models import EvalQuestion
     # A level past what the column keeps raised at the write.
-    refusal = stored_number_refusal("as_level", body.as_level)
+    refusal = (stored_number_refusal("as_level", body.as_level)
+               or _expected_source_refusal(body.expected_source))
     if refusal:
         raise HTTPException(status_code=400, detail=refusal)
     with get_session() as db:
@@ -185,7 +199,8 @@ def update_eval_question(question_id: QuestionId, body: EvalQuestionUpdate,
             raise HTTPException(status_code=404, detail="Question not found")
         # After the 404, so the answer for an id that names no question is
         # unchanged: a level past what the column keeps raised at the write.
-        refusal = stored_number_refusal("as_level", body.as_level)
+        refusal = (stored_number_refusal("as_level", body.as_level)
+                   or _expected_source_refusal(body.expected_source))
         if refusal:
             raise HTTPException(status_code=400, detail=refusal)
         if body.question is not None:

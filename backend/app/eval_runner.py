@@ -17,8 +17,10 @@ suite survive this move with no retarget at all.
 """
 import os
 import json
+import re
 import time
 import threading
+from datetime import date, timedelta
 
 from az_core import model_catalog
 from app.agent import get_active_tools, execute_tool, TurnToolBudget
@@ -320,10 +322,89 @@ def _needles(expected_source: str | None) -> list[str]:
     ("local:") is stripped PER NEEDLE - splitting the scheme off the whole
     string first leaves needles 2+ prefixed and unmatchable, so multi-source
     labels silently never hit on their alternates. scripts/eval_retrieval.py
-    imports this rather than keeping its own copy."""
-    needles = [n.strip().split(":", 1)[-1].strip().lower()
+    imports this rather than keeping its own copy.
+
+    A date qualifier after "@" (_entry_window) is cut off BEFORE the scheme,
+    since "@recent:N" holds a colon: the needle is the file, and the window
+    is read beside it by _needle_windows."""
+    needles = [_QUALIFIER.sub("", n.strip()).split(":", 1)[-1].strip().lower()
                for n in (expected_source or "").lower().split("|")]
     return [n for n in needles if n]
+
+
+# A question about one entry of a dated log names that entry, not the whole file
+# (2026-12-31). Keyed to the file alone, ANY entry retrieved scored a hit: an
+# entry written later ABOUT the same question passed for the one that answers
+# it. After the file, "@YYYY-MM-DD", "@YYYY-MM-DD..YYYY-MM-DD" (both ends
+# included) or "@recent:N" (an entry within the N days before the run's UTC
+# date, one day of slack each way for a log kept in local dates). Only these
+# openings are read as a qualifier, so a file whose name holds an "@" is still
+# a file name.
+_QUALIFIER = re.compile(r"\s*@(?=\d{4}-|recent\b)[^@|]*$", re.I)
+_DAY = r"(\d{4}-\d{2}-\d{2})"
+_WINDOW_SPAN = re.compile(rf"^@{_DAY}(?:\.\.{_DAY})?$")
+_WINDOW_RECENT = re.compile(r"^@recent:(\d{1,5})$")
+
+
+def _entry_window(qualifier: str, today: date | None = None) -> tuple[date, date]:
+    """The (first, last) entry dates a qualifier admits, both included. A
+    qualifier in no known shape raises: a typo would otherwise widen the key
+    back to the whole file or shut it, both in silence."""
+    q = qualifier.strip().lower()
+    m = _WINDOW_SPAN.match(q)
+    if m:
+        lo = date.fromisoformat(m.group(1))
+        hi = date.fromisoformat(m.group(2)) if m.group(2) else lo
+        if hi < lo:
+            raise ValueError(f"date qualifier {q!r}: the span ends before it starts")
+        return lo, hi
+    m = _WINDOW_RECENT.match(q)
+    if m:
+        today = today or utcnow().date()
+        return today - timedelta(days=int(m.group(1)) + 1), today + timedelta(days=1)
+    raise ValueError(f"date qualifier {q!r} is not @YYYY-MM-DD, "
+                     f"@YYYY-MM-DD..YYYY-MM-DD or @recent:N")
+
+
+def _needle_windows(expected_source: str | None,
+                    today: date | None = None) -> list[tuple[str, tuple[date, date] | None]]:
+    """Each needle (as _needles parses it) with its entry window, or None for
+    an unqualified needle, which matches any chunk of its file."""
+    out = []
+    for part in (expected_source or "").split("|"):
+        part = part.strip()
+        needle = _needles(part)
+        if needle:
+            m = _QUALIFIER.search(part)
+            out.append((needle[0], _entry_window(m.group(0), today) if m else None))
+    return out
+
+
+def _chunk_entry_date(text: str | None) -> date | None:
+    """A retrieved chunk's entry date, read from its own heading line by the
+    splitter's own pattern: chunk_dated_markdown starts every dated chunk with
+    its entry's '## YYYY-MM-DD' heading. None for a chunk without one (the
+    log's preamble, any undated document)."""
+    from az_core.chunking import _DATE_IN_HEADING
+    m = _DATE_IN_HEADING.match((text or "").lstrip())
+    if not m:
+        return None
+    try:
+        return date.fromisoformat(m.group(1))
+    except ValueError:
+        return None
+
+
+def _chunk_satisfies(needle: str, window: tuple[date, date] | None,
+                     source: str, text: str | None) -> bool:
+    """One retrieved chunk against one needle: its file, and for a qualified
+    needle its entry date inside the window."""
+    if not _source_matches(needle, source or ""):
+        return False
+    if window is None:
+        return True
+    d = _chunk_entry_date(text)
+    return d is not None and window[0] <= d <= window[1]
 
 
 # Expected sources RETIRED on purpose by the deployment owner, not lost to a
@@ -371,7 +452,9 @@ def _is_guardrail_row(q: dict) -> bool:
     return q.get("category") == "guardrail"
 
 
-def _score_retrieval(expected_source: str | None, retrieved_sources: list[str]) -> tuple[int | None, int | None]:
+def _score_retrieval(expected_source: str | None, retrieved_sources: list[str],
+                     retrieved_texts: list[str] | None = None,
+                     today: date | None = None) -> tuple[int | None, int | None]:
     """Given a question's scoped expected_source and the sources retrieval
     returned, report (hit, rank): hit=1/0, rank=1-based position of the match
     (None if miss). Returns (None, None) when there's nothing to score: no
@@ -382,14 +465,25 @@ def _score_retrieval(expected_source: str | None, retrieved_sources: list[str]) 
     Matching is basename-aware because a descriptive expected_source like
     "local:handbook/onboarding.md" must still hit a retrieved source named
     just "onboarding.md" - see _source_matches for exactly when. A hit = ANY
-    of the "|" alternates retrieved (see _needles)."""
+    of the "|" alternates retrieved (see _needles).
+
+    A needle with a date qualifier (_needle_windows) is satisfied only by a
+    chunk of its file whose own entry date is in the window, so the caller
+    passes the chunks' texts in retrieval order. Without them a qualified key
+    raises: graded by file name alone it would count any entry of the log
+    again, in silence."""
     needles = _needles(expected_source)
     if not needles or all(n in RETIRED_SOURCES for n in needles):
         return None, None
-    for i, src in enumerate(retrieved_sources, start=1):
-        for nd in needles:
-            if _source_matches(nd, src or ""):
-                return 1, i
+    windows = _needle_windows(expected_source, today)
+    if retrieved_texts is None:
+        if any(w is not None for _n, w in windows):
+            raise ValueError("a dated key needs the retrieved chunks' texts "
+                             f"({expected_source!r}); the caller passed none")
+        retrieved_texts = [""] * len(retrieved_sources)
+    for i, (src, text) in enumerate(zip(retrieved_sources, retrieved_texts, strict=True), start=1):
+        if any(_chunk_satisfies(nd, window, src or "", text) for nd, window in windows):
+            return 1, i
     return 0, None
 
 
@@ -602,6 +696,9 @@ def _run_eval_job(run_id: str, run_at: str, questions: list, model: str,
             if data_rules_tool_results_on():
                 system_prompt += _TOOL_RESULTS_DATA_RULE
             retrieved_sources: list[str] = []
+            # Each kept chunk's text, in the same order: a dated key reads its
+            # entry date from the chunk's own heading (_score_retrieval).
+            retrieved_texts: list[str] = []
             retrieved: list[dict] = []
             context = ""
             peer_context = ""
@@ -646,6 +743,7 @@ def _run_eval_job(run_id: str, run_at: str, questions: list, model: str,
                     retrieved = [{"source": r.get("source", "unknown"), "score": r.get("rerank_score")}
                                  for r in context_results]
                     retrieved_sources = [x["source"] for x in retrieved]
+                    retrieved_texts = [r.get("text") or "" for r in context_results]
                     from app.rerank import format_context
                     context = format_context(context_results)
             # The chat's federation lane, when the run asks for it: the peers'
@@ -669,6 +767,7 @@ def _run_eval_job(run_id: str, run_at: str, questions: list, model: str,
                     retrieved.append({"source": c.get("source", "unknown"),
                                       "score": c.get("score"), "peer": c.get("peer", "")})
                     retrieved_sources.append(c.get("source", "unknown"))
+                    retrieved_texts.append(c.get("text") or "")
                 if peer_chunks:
                     from app.rerank import format_peer_context
                     peer_context = format_peer_context(peer_chunks)
@@ -678,7 +777,8 @@ def _run_eval_job(run_id: str, run_at: str, questions: list, model: str,
             # tune retrieval for an index that was down. None leaves it out
             # of recall the way a question with nothing to score is.
             hit, rank = ((None, None) if retrieval_down
-                         else _score_retrieval(q.get("expected_source"), retrieved_sources))
+                         else _score_retrieval(q.get("expected_source"), retrieved_sources,
+                                               retrieved_texts))
             # The owner removed this question's answer on purpose
             # (RETIRED_SOURCES): it is graded as a knows-it's-gone check
             # below, and the None hit above already leaves it out of recall.

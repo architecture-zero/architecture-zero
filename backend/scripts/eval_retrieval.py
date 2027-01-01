@@ -106,8 +106,8 @@ def _acquire_lock() -> bool:
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from app.eval_runner import (  # noqa: E402  (module init is idempotent)
-    RETIRED_SOURCES, _needles, _retired_ruling, _score_retrieval, _setup_turns,
-    _source_matches)
+    RETIRED_SOURCES, _chunk_satisfies, _needle_windows, _needles, _retired_ruling,
+    _score_retrieval, _setup_turns, _source_matches)
 from app.db import get_session          # noqa: E402
 from app.models import EvalQuestion     # noqa: E402
 from app.rerank import retrieve         # noqa: E402
@@ -151,10 +151,23 @@ AB_CONFIGS = [
 ]
 
 
-def _relevance(needles: list[str], sources: list[str]) -> list[int]:
+def _relevance(needles: list[str], sources: list[str], texts: list[str] | None = None,
+               windows: list | None = None) -> list[int]:
     """Binary relevance per returned chunk, using the same matcher as
-    scoring."""
-    return [1 if any(_matches(nd, s) for nd in needles) else 0 for s in sources]
+    scoring.
+
+    With `windows` (eval_runner._needle_windows) a dated key counts only the
+    chunks whose own entry date is in its window, the rule recall reads, so
+    nDCG and MRR cannot count an entry recall refuses. A dated window with no
+    texts raises, as recall does."""
+    if windows is None:
+        return [1 if any(_matches(nd, s) for nd in needles) else 0 for s in sources]
+    if texts is None:
+        if any(w is not None for _n, w in windows):
+            raise ValueError("a dated key needs the retrieved chunks' texts")
+        texts = [""] * len(sources)
+    return [1 if any(_chunk_satisfies(nd, w, s, t) for nd, w in windows) else 0
+            for s, t in zip(sources, texts, strict=True)]
 
 
 def _dcg(rels: list[int]) -> float:
@@ -699,12 +712,14 @@ def run_cohort(questions, top_k, misses_only, label="", stamp=False):
                 rerank_times.append(slice_ms["last"])
 
             sources = [r.get("source", "unknown") for r in results]
-            hit, rank = _score_retrieval(q.expected_source, sources)
+            texts = [r.get("text") or "" for r in results]
+            hit, rank = _score_retrieval(q.expected_source, sources, texts)
             if hit is None:
                 unscored += 1
             else:
                 scored += 1
-                rels = _relevance(_needles(q.expected_source), sources)
+                rels = _relevance(_needles(q.expected_source), sources, texts,
+                                  _needle_windows(q.expected_source))
                 ndcgs.append(_ndcg(rels))
                 rrs.append(_reciprocal_rank(rels))
                 cat = per_cat.setdefault(q.category or "?", [0, 0])
