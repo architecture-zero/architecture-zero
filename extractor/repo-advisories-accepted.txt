@@ -1,0 +1,10 @@
+# Repository advisories accepted for the extractor's own packages, each with its
+# reason: read by `python -m az_core.repo_advisories --accept-file` in the daily
+# dependency scan. Every line has a guard in
+# extractor/tests/test_repo_advisory_acceptances.py that fails the day its reason
+# stops being true. Take a line out when the bump that fixes it lands.
+# pypdf through 7.4.2 (published 2026-12-14): a crafted PDF's content stream
+# decodes to large memory. The advisory names 7.5.0 as the fix; PyPI's newest is
+# 7.4.2 (read 2026-12-31). Each file is parsed in a process of its own under a
+# 512 MB cap and a clock, so such a file fails alone and the box goes on.
+GHSA-rvrg-hgq3-7xhv=each file is parsed in its own process under a 512 MB memory cap and a clock (the guard reads server.py and its containment tests)

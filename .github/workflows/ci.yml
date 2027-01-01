@@ -186,7 +186,9 @@ jobs:
   # --installed reads the transitive tree the image runs; the module runs from
   # source on PYTHONPATH, so it is not one of the packages it reads. Accepted
   # advisories are backend/repo-advisories-accepted.txt, each line held true by
-  # backend/tests/test_repo_advisory_acceptances.py. The extractor accepts none.
+  # backend/tests/test_repo_advisory_acceptances.py; the extractor's are
+  # extractor/repo-advisories-accepted.txt, held by the test of the same name
+  # in extractor/tests (none until 2026-12-31).
   repo-advisories:
     name: repo-advisories (advisories published only in a package's repository)
     runs-on: ubuntu-26.04
@@ -221,7 +223,8 @@ jobs:
           # A 3.13 venv holds no setuptools or wheel, as the extractor's 3.13
           # base holds none (until 2026-12-01 this uninstalled both, as
           # extractor/Dockerfile did on 3.11: the box keeps what it runs).
-          "$RUNNER_TEMP/extractor-env/bin/python" -m az_core.repo_advisories --installed
+          "$RUNNER_TEMP/extractor-env/bin/python" -m az_core.repo_advisories --installed \
+            --accept-file extractor/repo-advisories-accepted.txt
 
   # SAST over this repository's own Python rather than its dependencies:
   # injection shapes, unsafe deserialization, weak crypto, credentials in
