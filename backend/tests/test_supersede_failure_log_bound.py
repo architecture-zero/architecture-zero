@@ -55,7 +55,7 @@ def test_the_upload_path_logs_nothing_when_the_supersede_succeeds(monkeypatch):
 
 def _queued(monkeypatch, resolve) -> tuple[str, list]:
     from app import chunking, database, jobs, logger, quarantine
-    monkeypatch.setattr(chunking, "chunk_plain", lambda text: ["c1"])
+    monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: ["c1"])
     monkeypatch.setattr(database, "get_source_ids", lambda name, dept: [])
     monkeypatch.setattr(database, "add_document", lambda *a, **k: None)
     monkeypatch.setattr(database, "delete_documents", lambda ids, dept: None)

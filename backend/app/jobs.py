@@ -280,14 +280,14 @@ def _run_ingest_locked(job_id: str, filename: str, text: str, department: str,
     # for a silent one.
     new_items: list[tuple[str, int, str]] = []
     # EVERYTHING from here is inside the try. It used to start below, after
-    # chunking and the two index reads - so a failure in chunk_plain or
+    # chunking and the two index reads - so a failure in the chunker or
     # get_source_ids (a corrupt index, a store read error) escaped with the row
     # still saying "running", and nothing ever moved it. The row then described
     # work no thread was doing until the next restart, when
     # reconcile_orphaned_jobs finally failed it - which is the status-surface-
     # that-lies class this module's own docstring says is worse than no status.
     try:
-        chunks = chunking.chunk_plain(text)
+        chunks = chunking.chunk_markdown_sections(text)
         update_job(job_id, status="running", chunks_total=len(chunks))
 
     # ADD-FIRST-PRUNE-LAST with content-addressed ids - the same set diff the

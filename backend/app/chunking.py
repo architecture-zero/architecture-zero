@@ -4,7 +4,8 @@ One chunker for every ingestion call site (file sync/watcher, upload, system-rec
 sync) - a fixed character loop copy-pasted per call site is how chunking
 drifts.
 
-chunk_plain: the plain character chunker.
+chunk_plain: the plain character chunker. The fallback for text with no '## '
+sections, and the cut inside a section too long for one piece.
 
 chunk_dated_markdown: structure-aware mode for the session log. A chunk never
 straddles two '## ' entries, oversized entries are sub-chunked with the entry
@@ -15,7 +16,10 @@ what recency weighting keys on (database._recency_multiplier).
 
 chunk_markdown_sections: the same section algorithm for general markdown,
 dates ignored. Blind fixed-size windows dilute atomic facts below the
-retrieval pool-entry bar; dense single-topic section chunks clear it.
+retrieval pool-entry bar; dense single-topic section chunks clear it. Every
+document door cuts with it: the file sync, and since 2026-12-31 an upload,
+a queued upload and a quarantine release, which cut blind windows until then
+(a table could land in one piece and the heading that names it in another).
 """
 import re
 

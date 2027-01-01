@@ -60,7 +60,7 @@ def test_add_first_prune_last_with_content_ids(monkeypatch):
     chunks = ["chunk one", "chunk two"]
     old_only_id = _cid("general", "doc.md", "chunk gone")
     kept_id = _cid("general", "doc.md", "chunk one")
-    monkeypatch.setattr(chunking, "chunk_plain", lambda text: list(chunks))
+    monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: list(chunks))
     monkeypatch.setattr(database, "get_source_ids",
                         lambda name, dept: [kept_id, old_only_id])
     monkeypatch.setattr(database, "add_document",
@@ -81,7 +81,7 @@ def test_add_first_prune_last_with_content_ids(monkeypatch):
 def test_failed_add_leaves_previous_generation_intact(monkeypatch):
     from app import chunking, database
     pruned = {"called": False}
-    monkeypatch.setattr(chunking, "chunk_plain", lambda text: ["c1", "c2"])
+    monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: ["c1", "c2"])
     monkeypatch.setattr(database, "get_source_ids",
                         lambda name, dept: [_cid("general", "doc.md", "old")])
     monkeypatch.setattr(database, "add_document",
@@ -104,7 +104,7 @@ def test_the_extra_meta_reaches_every_chunk(monkeypatch):
     third-party content with no provenance tier at all."""
     from app import chunking, database
     seen = []
-    monkeypatch.setattr(chunking, "chunk_plain", lambda text: ["a", "b"])
+    monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: ["a", "b"])
     monkeypatch.setattr(database, "get_source_ids", lambda name, dept: [])
     monkeypatch.setattr(database, "add_document",
                         lambda doc_id, chunk, meta, **k: seen.append(meta))
@@ -142,7 +142,7 @@ def test_quarantine_backstop_drops_only_this_jobs_chunks(monkeypatch):
     from app.corpus_scan import QuarantinedContent
     deleted, unwound, rows = [], [], []
     previous_id = _cid("general", "doc.md", "the version already indexed")
-    monkeypatch.setattr(chunking, "chunk_plain", lambda text: ["c1", "c2"])
+    monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: ["c1", "c2"])
     monkeypatch.setattr(database, "get_source_ids", lambda name, dept: [previous_id])
 
     def _add(doc_id, chunk, meta, **k):
@@ -178,7 +178,7 @@ def test_a_completed_job_retires_a_held_copy_of_its_file(monkeypatch):
     there is bookkeeping - the job still completes."""
     from app import chunking, database, quarantine
     calls = []
-    monkeypatch.setattr(chunking, "chunk_plain", lambda text: ["c1"])
+    monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: ["c1"])
     monkeypatch.setattr(database, "get_source_ids", lambda name, dept: [])
     monkeypatch.setattr(database, "add_document", lambda *a, **k: None)
     monkeypatch.setattr(database, "delete_documents", lambda ids, dept: None)

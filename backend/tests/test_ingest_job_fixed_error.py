@@ -44,7 +44,7 @@ def _record(monkeypatch) -> list:
 
 def _index(monkeypatch, add):
     from app import chunking, database
-    monkeypatch.setattr(chunking, "chunk_plain", lambda text: ["c1", "c2"])
+    monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: ["c1", "c2"])
     monkeypatch.setattr(database, "get_source_ids", lambda name, dept: [])
     monkeypatch.setattr(database, "add_document", add)
     monkeypatch.setattr(database, "delete_documents", lambda ids, dept: None)

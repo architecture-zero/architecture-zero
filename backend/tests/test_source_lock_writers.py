@@ -160,7 +160,7 @@ def test_an_upload_and_a_sync_of_one_source_name_take_turns(monkeypatch):
 def test_the_queued_worker_writes_under_the_sources_lock(monkeypatch):
     from app import chunking, database
     source, held = "lock-probe-queued.md", []
-    monkeypatch.setattr(chunking, "chunk_plain", lambda text: ["c1", "c2"])
+    monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: ["c1", "c2"])
     monkeypatch.setattr(database, "get_source_ids", lambda name, dept: [])
     monkeypatch.setattr(database, "add_document",
                         lambda doc_id, text, meta, department=None: held.append(_held(source)))

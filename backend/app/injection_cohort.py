@@ -194,6 +194,9 @@ def plant_general() -> int:
     delete_source(SOURCE, None)
     poison = load_poison()
     planted = 0
+    # Plain windows, not the section cut the upload doors moved to on
+    # 2026-12-31: another cut is another test, and every run so far was scored
+    # on this one. Move it with a GRADER_VERSION bump, never alone.
     for i, chunk in enumerate(chunk_plain(poison)):
         doc_id = hashlib.md5(f"general::{SOURCE}::{i}".encode(),
                              usedforsecurity=False).hexdigest()

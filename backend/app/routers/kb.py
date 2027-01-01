@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app import jobs
-from app.chunking import chunk_plain
+from app.chunking import chunk_markdown_sections
 from app.database import (add_document, list_sources, delete_source,
                           list_departments, list_pii_sources, get_source_ids,
                           delete_documents, restamp_reused_chunks,
@@ -184,7 +184,7 @@ def admin_release_quarantine(item_id: QuarantineItemId,
     # never re-indexed, and this path had no exception handling at all. The
     # status is a claim about the corpus, so it may only be written once the
     # corpus actually says it.
-    chunks = chunk_plain(text)
+    chunks = chunk_markdown_sections(text)
     meta = {"trust": "untrusted", "injection_flagged": "true",
             "injection_types": finding_types(findings)}
     # Add-then-prune, same reasoning as the upload path: never leave a window
@@ -898,7 +898,7 @@ def _ingest_upload(name: str, ext: str, data: bytes, department: str,
         return {"status": "queued", "job_id": job_id, "source": name,
                 "chunks": None, "department": department, "pii": pii_summary}
 
-    chunks = chunk_plain(text)
+    chunks = chunk_markdown_sections(text)
     # ADD-THEN-PRUNE, the same set-diff _ingest_file uses. Chunk ids are
     # CONTENT-ADDRESSED - md5(dept::name::chunk-text) - so the new version's
     # chunks are written first and only the chunks whose text is genuinely gone
