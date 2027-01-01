@@ -28,10 +28,11 @@ OWN = {"__init__.py", "host_contract.py"}
 # backend builds with its own settings and which reads nothing of the
 # backend's, with the embedder stamp it keeps and the two halves of the tool
 # that moves a store into it (vector_export runs in an image with no az_core
-# at all).
+# at all), and the one splitter every document door cuts with (1.10.0,
+# 2026-12-31).
 TOOLS = {"advisory_floors.py", "scanned_images.py", "clock.py", "totp.py", "env_num.py",
          "repo_advisories.py", "vector_store.py", "embedder_stamp.py", "vector_export.py",
-         "vector_import.py"}
+         "vector_import.py", "chunking.py"}
 
 
 def _modules():
