@@ -26,10 +26,14 @@ FIX:
     in a module that imports sqlalchemy, no label, column, table or quoted name
     from anything but a string constant; no text() SQL formatted from a
     function's own parameter (one assignment deep)
+  - Pillow's ImageMath crash (GHSA-rr9w-vmjp-9cg9, through 13.0.0; accepted
+    2026-12-31 until 13.1.0 is out): no ImageMath under app/, nor in fastembed
+    or qrcode, the two installed packages that bring Pillow in
 CONTROL:
   - the scan reads each guarded fact the way a planted source shows it
 """
 import ast
+import importlib.metadata
 import pathlib
 import re
 
@@ -120,6 +124,11 @@ def _persistent_jobstore(src):
     return hits
 
 
+def _imagemath(src):
+    """Pillow's ImageMath imported or read, from any module path."""
+    return sorted(n for n in _names(ast.parse(src)) if n.split(".")[-1] == "ImageMath")
+
+
 SQL_INLINE_OPTIONS = {"schema_translate_map", "literal_binds", "postgresql_regconfig"}
 SQL_NAMERS = {"literal_column", "column", "table", "quoted_name", "label", "Table"}
 
@@ -190,6 +199,7 @@ GUARDS = {
     "GHSA-g36m-r6gw-cj73": ("no anyio run_process or open_process", _anyio_process),
     "GHSA-2r6w-vc63-g3hx": ("schedulers on the in-memory job store only", _persistent_jobstore),
     "GHSA-wj6h-64fc-37mp": ("no ECDSA: no ES* algorithm and no ecdsa import", _ecdsa_path),
+    "GHSA-rr9w-vmjp-9cg9": ("no use of Pillow's ImageMath", _imagemath),
 }
 
 
@@ -221,6 +231,17 @@ def test_every_guarded_fact_holds_in_this_backend():
         assert found == {}, "%s's reason (%s) no longer holds: %s" % (ghsa, claim, found)
 
 
+def test_the_packages_that_bring_pillow_in_do_not_use_imagemath():
+    """The ImageMath acceptance speaks for installed code too: qrcode draws the
+    MFA setup code with Pillow, and fastembed imports it. Each is read as
+    installed, so a bump that starts to use ImageMath fails here."""
+    for package in ("fastembed", "qrcode"):
+        files = [f for f in importlib.metadata.files(package) or [] if f.suffix == ".py"]
+        assert len(files) >= 10, "%s: read %d files" % (package, len(files))
+        found = [str(f) for f in files if _imagemath(f.read_text(encoding="utf-8"))]
+        assert found == [], "%s uses ImageMath, the acceptance no longer holds: %s" % (package, found)
+
+
 def test_control_each_guard_sees_its_fact_in_a_planted_source():
     assert _multi_host("from pydantic import PostgresDsn\nX: PostgresDsn\n") == ["PostgresDsn"]
     assert _fraction("from fractions import Fraction\nclass M:\n    x: Fraction\n") == ["Fraction"]
@@ -234,6 +255,11 @@ def test_control_each_guard_sees_its_fact_in_a_planted_source():
     assert _ecdsa_path("from jose import jwt\njwt.encode(c, k, algorithm='ES256')\n") == ["ES256"]
     assert _ecdsa_path("from ecdsa import SigningKey\n") == ["from ecdsa"]
     assert _ecdsa_path("ALGORITHM = 'HS256'\nPAT = r'id_(?:rsa|ecdsa)'\n") == []
+    assert _imagemath("from PIL import ImageMath\n") == ["ImageMath"]
+    assert _imagemath("import PIL.ImageMath\n") == ["ImageMath"]
+    assert _imagemath("from PIL.ImageMath import lambda_eval\n") == ["PIL.ImageMath"]
+    assert _imagemath("import PIL\nPIL.ImageMath.lambda_eval(f, a=a)\n") == ["ImageMath"]
+    assert _imagemath("from PIL import Image\n# PIL.ImageMath would be faster\n") == []
     # SQLAlchemy's (GHSA-r8f3-r58r-x62g): each path seen, and the shapes this backend uses left alone
     assert _sql_from_input("e = engine.execution_options(schema_translate_map={'t': 'main'})\n") == ["schema_translate_map"]
     assert _sql_from_input("s = q.compile(compile_kwargs={'literal_binds': True})\n") == ["literal_binds"]

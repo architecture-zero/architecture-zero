@@ -1,5 +1,7 @@
 """Pillow is never handed bytes by this app (2026-10-21), and since 2026-11-10 the
-dependency scan accepts no Pillow advisory.
+dependency scan accepts none of the 41 Pillow advisories closed that day. (One
+newer is accepted since 2026-12-31, ImageMath's crash, until Pillow 13.1.0 is
+out: its guard is test_repo_advisory_acceptances.py's.)
 
 The acceptance this file was written for is CLOSED. pip-audit flagged Pillow
 12.3.0 - 28 advisories on OSV on 2026-10-21, 39 the next day, 41 by 2026-10-23:

@@ -14,3 +14,7 @@ GHSA-g36m-r6gw-cj73=no call to anyio run_process or open_process in this backend
 # via python-jose. Every token here is HS256 (or RS256 from a sign-in provider), so the
 # ECDSA paths never run.
 GHSA-wj6h-64fc-37mp=no ES* algorithm and no ecdsa import in this backend (the guard reads app/)
+# Pillow through 13.0.0, fixed in 13.1.0, not released yet (published 2026-12-21,
+# CVE-2026-137940): ImageMath's integer divide or modulo by -1 crashes the process.
+# Nothing here calls ImageMath, and neither do the two packages that bring Pillow in.
+GHSA-rr9w-vmjp-9cg9=no use of Pillow's ImageMath in this backend, fastembed or qrcode (the guard reads all three)

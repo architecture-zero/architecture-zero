@@ -164,9 +164,18 @@ jobs:
           # 0.9.1 or one of the 41 ids comes back here. (Pillow has a second
           # parent the acceptance did not name: qrcode[pil], which draws the MFA
           # setup QR code - an encode of this app's own string, not a decode.)
+          #
+          # ACCEPTED (triaged 2026-12-31) - CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9,
+          # Pillow through 13.0.0: ImageMath's integer divide or modulo by -1
+          # crashes the process. Fixed in 13.1.0, not released yet. Not exercised
+          # here: this app imports no Pillow module, and neither fastembed nor
+          # qrcode, the two packages that bring Pillow in, uses ImageMath. Pinned
+          # by backend/tests/test_repo_advisory_acceptances.py, which reads all
+          # three. Take it out when Pillow 13.1.0 lands.
           ignore-vulns: |
             PYSEC-2026-1325
             CVE-2026-85394
+            CVE-2026-137940
 
   # The advisories pip-audit cannot see yet (az_core 1.7.0, 2026-11-30). A
   # project can publish an advisory in its own repository days before GitHub
