@@ -43,7 +43,8 @@ def _record(monkeypatch) -> list:
 
 
 def _index(monkeypatch, add):
-    from app import chunking, database
+    from app import database
+    from az_core import chunking
     monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: ["c1", "c2"])
     monkeypatch.setattr(database, "get_source_ids", lambda name, dept: [])
     monkeypatch.setattr(database, "add_document", add)

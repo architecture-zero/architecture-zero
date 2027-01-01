@@ -24,7 +24,7 @@ import pathlib
 import threading
 import contextlib
 
-from app.chunking import (chunk_dated_markdown, chunk_markdown_sections,
+from az_core.chunking import (chunk_dated_markdown, chunk_markdown_sections,
                           CHUNKER_VERSION)
 from app.database import (add_documents_batch, list_sources, delete_source,
                           get_source_ids, delete_documents, delete_file_chunks,

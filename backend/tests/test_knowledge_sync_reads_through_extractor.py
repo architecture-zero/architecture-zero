@@ -23,7 +23,7 @@ import pytest
 
 import app.database as database
 import app.ingest_sync as ingest_mod
-from app.chunking import chunk_markdown_sections
+from az_core.chunking import chunk_markdown_sections
 from app.text_extract import SUPPORTED_EXTS, extract_text
 from tests import extractor_stub
 from tests.test_knowledge_orphan_prune import EMBEDDING, index  # noqa: F401

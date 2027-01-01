@@ -26,7 +26,7 @@ import pytest
 
 import app.database as database
 from app import corpus_scan
-from app.chunking import chunk_plain
+from az_core.chunking import chunk_plain
 from tests.test_kept_id_own_text import (CALLER_ONLY_KEY, CALLER_TEXT, NAME,  # noqa: F401
                                          _caller_writes_first, _cid, _rows, store)
 from tests.test_knowledge_orphan_prune import EMBEDDING, index  # noqa: F401

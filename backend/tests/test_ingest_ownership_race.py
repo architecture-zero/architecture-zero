@@ -658,7 +658,7 @@ def failing_release(collection, monkeypatch):
     event, resume event); removes the item when the case ends."""
     import hashlib
     from app import corpus_scan
-    from app.chunking import chunk_plain
+    from az_core.chunking import chunk_plain
     from app.db import get_session
     from app.models import QuarantinedDoc
     from app.quarantine import write_quarantine_row

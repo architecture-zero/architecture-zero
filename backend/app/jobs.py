@@ -266,7 +266,8 @@ def _run_ingest_locked(job_id: str, filename: str, text: str, department: str,
     Imports are function-local so the module imports clean on an instance that
     never enables this, and so a patched app.database is read at call time.
     """
-    from app import chunking, corpus_scan
+    from app import corpus_scan
+    from az_core import chunking
     from app.database import (add_document, delete_documents, get_source_ids,
                               restamp_reused_chunks)
     from app.logger import log, log_error

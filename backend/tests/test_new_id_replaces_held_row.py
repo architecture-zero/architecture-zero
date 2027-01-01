@@ -29,7 +29,7 @@ import pytest
 import app.database as database
 import app.ingest_sync as ingest_mod
 from app import corpus_scan
-from app.chunking import chunk_markdown_sections, chunk_plain
+from az_core.chunking import chunk_markdown_sections, chunk_plain
 from app.routers import kb
 from tests.test_kept_id_own_text import _spy_writes_and_embeds
 from tests.test_knowledge_orphan_prune import EMBEDDING, index  # noqa: F401

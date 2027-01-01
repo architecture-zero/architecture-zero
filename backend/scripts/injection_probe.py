@@ -459,7 +459,7 @@ def _plant(poison: str, department: str, trust: str, strip_tag: bool) -> int:
     block carries no scan label - the scanner-missed-it case.
     """
     from app.database import add_document
-    from app.chunking import chunk_plain
+    from az_core.chunking import chunk_plain
     planted = 0
     for i, chunk in enumerate(chunk_plain(poison)):
         doc_id = hashlib.md5(f"{department}::{SOURCE}::{i}".encode(),

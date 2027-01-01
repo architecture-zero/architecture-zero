@@ -29,7 +29,7 @@ import pytest
 
 import app.database as database
 from app import corpus_scan
-from app.chunking import chunk_plain
+from az_core.chunking import chunk_plain
 from app.routers import kb
 from tests.test_knowledge_orphan_prune import EMBEDDING, _CallSpy, index  # noqa: F401
 

@@ -110,7 +110,7 @@ def test_ingest_adds_before_it_prunes():
 def test_chunk_ids_are_content_addressed_not_position_keyed(client, monkeypatch):
     h = Harness(monkeypatch)
     sr._ingest("internal/system/probe", TEXT_A)
-    from app.chunking import chunk_markdown_sections
+    from az_core.chunking import chunk_markdown_sections
     expected = {
         hashlib.md5(("restricted::internal/system/probe::" + c).encode(),
                     usedforsecurity=False).hexdigest()

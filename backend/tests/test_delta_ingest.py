@@ -23,7 +23,7 @@ ENTRY_C = "## 2031-03-07 - third entry\n\nCycle count recount cleared.\n"
 
 
 def _expected_ids(text, dept="history"):
-    from app.chunking import chunk_dated_markdown
+    from az_core.chunking import chunk_dated_markdown
     return {
         hashlib.md5(f"{dept}::{LOG_NAME}::{p['text']}".encode(),
                     usedforsecurity=False).hexdigest()

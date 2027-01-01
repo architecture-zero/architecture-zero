@@ -55,7 +55,8 @@ def _reset_queue_depth():
 # -- The write shape ---------------------------------------------------------
 
 def test_add_first_prune_last_with_content_ids(monkeypatch):
-    from app import chunking, database
+    from app import database
+    from az_core import chunking
     order = []
     chunks = ["chunk one", "chunk two"]
     old_only_id = _cid("general", "doc.md", "chunk gone")
@@ -79,7 +80,8 @@ def test_add_first_prune_last_with_content_ids(monkeypatch):
 
 
 def test_failed_add_leaves_previous_generation_intact(monkeypatch):
-    from app import chunking, database
+    from app import database
+    from az_core import chunking
     pruned = {"called": False}
     monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: ["c1", "c2"])
     monkeypatch.setattr(database, "get_source_ids",
@@ -102,7 +104,8 @@ def test_the_extra_meta_reaches_every_chunk(monkeypatch):
     """The trust tier and the scan tags are computed at the endpoint, from the
     request user, and carried in. A worker that dropped them would index
     third-party content with no provenance tier at all."""
-    from app import chunking, database
+    from app import database
+    from az_core import chunking
     seen = []
     monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: ["a", "b"])
     monkeypatch.setattr(database, "get_source_ids", lambda name, dept: [])
@@ -138,7 +141,8 @@ def test_quarantine_backstop_drops_only_this_jobs_chunks(monkeypatch):
     the quarantine row; the old version is recoverable from nowhere, because an
     uploaded document has no file on disk behind it.
     """
-    from app import chunking, database, quarantine
+    from app import database, quarantine
+    from az_core import chunking
     from app.corpus_scan import QuarantinedContent
     deleted, unwound, rows = [], [], []
     previous_id = _cid("general", "doc.md", "the version already indexed")
@@ -176,7 +180,8 @@ def test_a_completed_job_retires_a_held_copy_of_its_file(monkeypatch):
     new version is indexed, an earlier upload of the same file still held for
     review is a stale snapshot and leaves the queue as superseded. A failure
     there is bookkeeping - the job still completes."""
-    from app import chunking, database, quarantine
+    from app import database, quarantine
+    from az_core import chunking
     calls = []
     monkeypatch.setattr(chunking, "chunk_markdown_sections", lambda text: ["c1"])
     monkeypatch.setattr(database, "get_source_ids", lambda name, dept: [])

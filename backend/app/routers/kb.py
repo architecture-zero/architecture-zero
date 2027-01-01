@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app import jobs
-from app.chunking import chunk_markdown_sections
+from az_core.chunking import chunk_markdown_sections
 from app.database import (add_document, list_sources, delete_source,
                           list_departments, list_pii_sources, get_source_ids,
                           delete_documents, restamp_reused_chunks,
@@ -547,7 +547,7 @@ def ingest(request: IngestRequest, current_user: dict = Depends(require_permissi
     _refuse_an_id_a_writer_holds(request.doc_id, request.department)
     # Without NUL characters (2026-12-01): the vector store is Postgres, whose
     # text cannot hold one, and the chunkers take them out of every file
-    # (chunking._without_nul). The caller chose the id, so nothing is hashed
+    # (az_core.chunking._without_nul). The caller chose the id, so nothing is hashed
     # from this text and taking them out here moves no id.
     text = request.text.replace("\x00", "")
     meta = dict(request.metadata)

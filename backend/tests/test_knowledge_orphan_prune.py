@@ -799,7 +799,7 @@ def test_a_release_that_fails_after_the_restamp_puts_the_reused_rows_back(
     sync's row carries every key the release writes; a key the restamp adds
     to a row that lacked it stays (the store's update merges and refuses None)."""
     from app import corpus_scan
-    from app.chunking import chunk_plain
+    from az_core.chunking import chunk_plain
     from app.db import get_session
     from app.models import QuarantinedDoc
     from app.quarantine import write_quarantine_row

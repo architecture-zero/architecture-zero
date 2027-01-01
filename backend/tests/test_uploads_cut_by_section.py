@@ -22,7 +22,7 @@ import uuid
 import pytest
 
 from app import database, jobs
-from app.chunking import CHUNK_SIZE, chunk_markdown_sections, chunk_plain
+from az_core.chunking import CHUNK_SIZE, chunk_markdown_sections, chunk_plain
 from tests.test_kept_id_own_text import NAME, _cid, _rows, store  # noqa: F401
 from tests.test_knowledge_orphan_prune import index  # noqa: F401
 from tests.test_release_puts_back_what_it_took import _item, _release, held_item  # noqa: F401

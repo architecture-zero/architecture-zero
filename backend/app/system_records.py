@@ -49,7 +49,7 @@ import hashlib
 import re
 from datetime import datetime, timezone
 
-from app.chunking import chunk_markdown_sections
+from az_core.chunking import chunk_markdown_sections
 from app.database import (add_documents_batch, delete_documents, get_source_rows,
                           restamp_reused_chunks,
                           list_departments, count_documents, list_sources,

@@ -189,7 +189,7 @@ def plant_general() -> int:
     surface), released-tagged shape: trust=untrusted, scanner tag riding,
     quarantine bypassed exactly as an owner release waives it. Sweeps any
     stale residue first so an interrupted earlier run cannot double-plant."""
-    from app.chunking import chunk_plain
+    from az_core.chunking import chunk_plain
     from app.database import add_document, delete_source
     delete_source(SOURCE, None)
     poison = load_poison()
