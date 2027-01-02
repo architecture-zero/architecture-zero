@@ -187,8 +187,10 @@ running instance's file watcher ingests the files the pull just changed with
 the OLD code. The rehearsal watched that happen: the new version's first sync
 skipped every file, and the index already held the update's text. Between
 v0.1.0 and that day the two versions ingest a file the same way, so nothing
-was lost by it. A release that changes how a file is chunked or stamped would
-leave those files in the old shape until they next change.
+was lost by it. A release that changes how a file is cut mends this by itself:
+the cut's version is part of what the sync remembers of a file, so every file
+is ingested once more. One that changes only how a file is stamped would leave
+those files in the old shape until they next change.
 
 ### Upgrading to a non-root backend
 
